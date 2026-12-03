@@ -56,6 +56,7 @@ export function TrimSheet({ file, url, duration, onClose, onSend }) {
   const [start, setStart] = useState(0);
   const [end, setEnd] = useState(Math.min(duration, MAX));
   const [name, setName] = useState(file.name.replace(/\.[^.]+$/, ""));
+  const [hashtags, setHashtags] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [soundOn, setSoundOn] = useState(false);
@@ -132,8 +133,13 @@ export function TrimSheet({ file, url, duration, onClose, onSend }) {
 
   async function send() {
     const title = name.trim();
+    const hashtagss = hashtags.trim();
     if (!title) {
       setError("Name the clip.");
+      return;
+    }
+    if (!hashtags) {
+      setError("Add hashtags for the clip.");
       return;
     }
     if (end - start > MAX + 0.02) {
@@ -143,7 +149,7 @@ export function TrimSheet({ file, url, duration, onClose, onSend }) {
     setBusy(true);
     setError("");
     try {
-      await onSend({ file, start, end, name: title });
+      await onSend({ file, start, end, name: title, hashtags: hashtagss });
     } catch (err) {
       setError(err.message || "The clip could not be sent.");
       setBusy(false);
@@ -170,7 +176,11 @@ export function TrimSheet({ file, url, duration, onClose, onSend }) {
         </div>
         <label className="trim-name">
           Desribe clip
-          <input value={name} onChange={(event) => setName(event.target.value)} maxLength={80} disabled={busy} />
+          <input placeholder="стример орет в ответ на оскорбления" onChange={(event) => setName(event.target.value)} maxLength={80} disabled={busy} />
+        </label>
+        <label className="trim-hashtags">
+          Hashtags for clip
+          <input placeholder="#example #hashtags" onChange={(event) => setHashtags(event.target.value)} maxLength={120} disabled={busy} />
         </label>
         <div className="trim-strip" ref={stripRef}>
           <div className="trim-frames">
