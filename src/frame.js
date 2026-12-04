@@ -1,3 +1,4 @@
+import interMedium from "@fontsource/inter/files/inter-latin-500-normal.woff2?url";
 export function projectDuration(rows) {
   let end = 0;
   (rows || []).forEach((row) => (row.actions || []).forEach((action) => {
@@ -291,4 +292,41 @@ export function drawFrame(ctx, width, height, layers, images, videos, time) {
     ctx.textBaseline = "top";
     ctx.fillText(top.license, 10, 8, Math.max(20, width - 20));
   }
+  if (layers.length) drawWatermark(ctx, width, height);
+}
+
+export const WATERMARK = "nurlax.pages.dev";
+
+// Inter (open licence, close to Apple's SF Pro), bundled with the app so the mark looks the same everywhere.
+const WATERMARK_FONT = "NurlaxMark";
+let fontReady = null;
+export function loadWatermarkFont() {
+  if (!fontReady) {
+    fontReady = typeof FontFace === "undefined"
+      ? Promise.resolve()
+      : new FontFace(WATERMARK_FONT, "url(" + interMedium + ")", { weight: "500" })
+        .load()
+        .then((face) => { document.fonts.add(face); })
+        .catch(() => {});
+  }
+  return fontReady;
+}
+if (typeof document !== "undefined") loadWatermarkFont();
+
+// Small, semi-transparent site name in the top-right corner of every frame
+// (the stock-licence line, when present, sits top-left, so they never overlap).
+export function drawWatermark(ctx, width, height) {
+  const size = Math.max(9, Math.round(Math.min(width, height) * 0.022));
+  const margin = Math.round(size * 1.2);
+  ctx.save();
+  ctx.font = "500 " + size + "px " + WATERMARK_FONT + ", 'Helvetica Neue', 'Segoe UI', Arial, sans-serif";
+  if ("letterSpacing" in ctx) ctx.letterSpacing = (size * 0.02).toFixed(2) + "px";
+  ctx.textBaseline = "top";
+  ctx.textAlign = "right";
+  ctx.globalAlpha = 0.42;
+  ctx.shadowColor = "rgba(0, 0, 0, 0.35)";
+  ctx.shadowBlur = Math.max(1, size * 0.2);
+  ctx.fillStyle = "#fff";
+  ctx.fillText(WATERMARK, width - margin, margin);
+  ctx.restore();
 }

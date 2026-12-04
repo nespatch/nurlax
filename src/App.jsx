@@ -1,17 +1,103 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Timeline } from "./Timeline.jsx";
 import { loadProject, saveProject } from "./db.js";
-import { fitClips, frameSize, mediaHasSound, mediaLength, renderMp4 } from "./export.js";
+import { fitClips, frameSize, mediaHasSound, mediaLength, openExportTarget, renderMp4 } from "./export.js";
 import { supabase } from "./supabase.js";
+import { identify, resetIdentity, track } from "./analytics.js";
 import { trimVideo } from "./trim.js";
+import { timecode } from "./timecode.js";
+import { Waveform } from "./Waveform.jsx";
+import { AccountMenu, Avatar, nicknameOf, pictureOf } from "./AccountMenu.jsx";
+// Text-based editing (transcription) is switched off for now. To bring it back, uncomment the 4 places marked "TRANSCRIPT".
+// TRANSCRIPT: import { TranscriptPanel } from "./TranscriptPanel.jsx";
+import { setWaveformPaused } from "./waveform.js";
 import { TrimSheet, measureVideo } from "./TrimSheet.jsx";
 import { drawFrame, mediaInto, motionAt, objectRect, projectDuration, TRANSITION_DURATION, visualLayers } from "./frame.js";
 
 const TELEGRAM_URL = "https://t.me/+TLvXD9rJTKNkNDJi";
-const ZOOMS = [24, 36, 48, 72, 108, 144, 216];
+const CONTACT_EMAIL = "nurlaxcontact@gmail.com";
+
+const IS_MAC = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent || "");
+const MOD = IS_MAC ? "⌘" : "Ctrl";
+
+// Hover hint with the action name and its shortcut: <button>…{tip("Undo", MOD + "+Z")}</button>
+function tip(label, ...keys) {
+  return (
+    <span className="tip" role="tooltip">
+      {label}
+      {keys.map((key) => <kbd key={key}>{key}</kbd>)}
+    </span>
+  );
+}
+// "Don't close the tab" in the user's browser language.
+const KEEP_TAB_OPEN = {
+  ru: "Не закрывайте вкладку, пока идёт экспорт",
+  uk: "Не закривайте вкладку, доки триває експорт",
+  be: "Не закрывайце ўкладку, пакуль ідзе экспарт",
+  kk: "Экспорт аяқталғанша қойындыны жаппаңыз",
+  uz: "Eksport tugaguncha varaqni yopmang",
+  en: "Don't close this tab until the export is done",
+  es: "No cierres esta pestaña hasta que termine la exportación",
+  pt: "Não feche esta aba até a exportação terminar",
+  de: "Tab nicht schließen, bis der Export fertig ist",
+  fr: "Ne fermez pas cet onglet avant la fin de l'export",
+  it: "Non chiudere la scheda finché l'esportazione non è finita",
+  pl: "Nie zamykaj karty, dopóki eksport się nie zakończy",
+  tr: "Dışa aktarma bitene kadar sekmeyi kapatmayın",
+  zh: "导出完成前请勿关闭此标签页",
+  ja: "書き出しが終わるまでこのタブを閉じないでください",
+  ko: "내보내기가 끝날 때까지 탭을 닫지 마세요",
+  ar: "لا تغلق علامة التبويب حتى ينتهي التصدير",
+  hi: "निर्यात पूरा होने तक यह टैब बंद न करें",
+};
+
+function keepTabOpenText() {
+  const languages = navigator.languages && navigator.languages.length ? navigator.languages : [navigator.language || "en"];
+  for (const language of languages) {
+    const text = KEEP_TAB_OPEN[String(language).toLowerCase().split("-")[0]];
+    if (text) return text;
+  }
+  return KEEP_TAB_OPEN.en;
+}
+
+// Rough output size, only to give an idea before exporting.
+function estimateSize(width, height, fps, seconds, quality) {
+  const bitsPerPixel = quality === "high" ? 0.12 : 0.07;
+  const bits = (width * height * fps * bitsPerPixel + 160000) * seconds;
+  const megabytes = bits / 8 / 1024 / 1024;
+  if (megabytes >= 1024) return (megabytes / 1024).toFixed(1) + " GB";
+  if (megabytes >= 10) return Math.round(megabytes) + " MB";
+  return Math.max(0.1, megabytes).toFixed(1) + " MB";
+}
+
+// Segmented control: a row of options, one selected.
+function Segmented({ value, options, onChange, disabled, label }) {
+  return (
+    <div className="seg" role="radiogroup" aria-label={label}>
+      {options.map(([key, text]) => (
+        <button
+          key={key}
+          type="button"
+          role="radio"
+          aria-checked={String(value) === String(key)}
+          className={String(value) === String(key) ? "on" : ""}
+          disabled={disabled}
+          onClick={() => onChange(String(key))}
+        >
+          {text}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+const ZOOM_MIN = 0.02;
+const ZOOM_MAX = 400;
+const ZOOM_STEP = 1.3;
 const START_LEFT = 20;
 const ROW_HEIGHT = 56;
-const CLIP_HEIGHT = ROW_HEIGHT - 12;
+const ROW_MIN = 32;
+const ROW_MAX = 220;
 
 const icons = {
   play: <><path d="M8 5.5v13l11-6.5z" /></>,
@@ -20,6 +106,12 @@ const icons = {
   redo: <><path d="m15 14 5-5-5-5" /><path d="M20 9H9.5a5.5 5.5 0 0 0 0 11H12" /></>,
   trash: <><path d="M4 7h16" /><path d="M9 7V5h6v2" /><path d="M6 7l1 13h10l1-13" /><path d="M10 11v6" /><path d="M14 11v6" /></>,
   split: <><rect x="3.5" y="7.5" width="6.5" height="9" rx="1.6" /><rect x="14" y="7.5" width="6.5" height="9" rx="1.6" /><path d="M12 4.5v15" /></>,
+  text: <><path d="M5 6h14" /><path d="M12 6v13" /><path d="M9 19h6" /></>,
+  toStart: <><path d="M6 5v14" /><path d="M18 6v12l-9-6z" /></>,
+  toEnd: <><path d="M18 5v14" /><path d="M6 6v12l9-6z" /></>,
+  frameBack: <><path d="M14 6v12l-8-6z" /><path d="M18 6v12" /></>,
+  frameNext: <><path d="M10 6v12l8-6z" /><path d="M6 6v12" /></>,
+  fit: <><path d="M4 9V5h4" /><path d="M20 9V5h-4" /><path d="M4 15v4h4" /><path d="M20 15v4h-4" /><path d="M8 12h8" /></>,
   zoomOut: <><circle cx="11" cy="11" r="7" /><path d="m20 20-3.5-3.5" /><path d="M8 11h6" /></>,
   zoomIn: <><circle cx="11" cy="11" r="7" /><path d="m20 20-3.5-3.5" /><path d="M11 8v6" /><path d="M8 11h6" /></>,
   volume: <><path d="M11 5 6 9H3v6h3l5 4z" /><path d="M16 9a5 5 0 0 1 0 6" /><path d="M18.5 6.5a8 8 0 0 1 0 11" /></>,
@@ -55,9 +147,17 @@ function kindOf(file) {
 }
 
 function clock(seconds) {
-  const total = Math.max(0, Math.floor(seconds || 0));
-  const minutes = Math.floor(total / 60);
-  return String(minutes).padStart(2, "0") + ":" + String(total % 60).padStart(2, "0");
+  return timecode(seconds);
+}
+
+// Transport clock with frames, like Premiere: 1:06:40:12 (last number = frame).
+const frameRateRef = { current: 30 };
+function frameClock(seconds) {
+  const fps = frameRateRef.current || 30;
+  const total = Math.round(Math.max(0, seconds || 0) * fps);
+  const whole = Math.floor(total / fps);
+  const frame = total - whole * fps;
+  return timecode(whole) + ":" + String(frame).padStart(2, "0");
 }
 
 function nextId(prefix) {
@@ -140,7 +240,7 @@ function holdFrame(node, into, playing) {
   }
   if (!node.paused) node.pause();
   if (node.seeking || node.dataset.seeking === "1") return;
-  if (Math.abs(node.currentTime - into) < 0.2) return;
+  if (Math.abs(node.currentTime - into) < 0.01) return; // below one frame, so frame stepping is visible
   node.dataset.seeking = "1";
   try { node.currentTime = into; } catch { node.dataset.seeking = ""; }
 }
@@ -153,7 +253,7 @@ function watchSeek(node) {
     const target = Number(node.dataset.target);
     if (node.dataset.playing === "1" || !Number.isFinite(target)) return;
     if (node.dataset.caught === node.dataset.target) return;
-    if (Math.abs(node.currentTime - target) > 0.08) {
+    if (Math.abs(node.currentTime - target) > 0.01) {
       node.dataset.caught = node.dataset.target;
       node.dataset.seeking = "1";
       try { node.currentTime = target; } catch { node.dataset.seeking = ""; }
@@ -161,14 +261,54 @@ function watchSeek(node) {
   });
 }
 
-function Preview({ rowsRef, timeRef, playingRef, mutedRef, playersRef, previewOwnsTime }) {
+const LOOKAHEAD = 2.5; // seconds: upcoming clips are pre-seeked this far ahead
+const IDLE_RELEASE = 8000; // ms: media elements unused this long are released
+const MAX_STALL = 3000; // ms: never hold the playhead longer than this waiting for a frame
+
+function Preview({ rowsRef, timeRef, playingRef, mutedRef, playersRef, previewOwnsTime, stallRef }) {
   const canvasRef = useRef(null);
   const videos = useRef(new Map());
   const images = useRef(new Map());
   const audios = useRef(new Map());
+  const lastUsed = useRef(new Map());
 
   useEffect(() => {
     let frame = 0;
+    let stallSince = 0;
+    const makeVideo = (id, url) => {
+      const video = document.createElement("video");
+      video.preload = "auto";
+      video.playsInline = true;
+      video.src = url;
+      watchSeek(video);
+      videos.current.set(id, video);
+      playersRef.current.add(video);
+      return video;
+    };
+    const makeAudio = (id, url) => {
+      const audio = new Audio(url);
+      audio.preload = "auto";
+      watchSeek(audio);
+      audios.current.set(id, audio);
+      playersRef.current.add(audio);
+      return audio;
+    };
+    // Parks a paused element exactly on the first frame of a clip that is about to start.
+    const preseek = (node, into) => {
+      node.dataset.target = String(into);
+      node.dataset.playing = "";
+      if (!node.paused) node.pause();
+      if (node.seeking || Math.abs(node.currentTime - into) < 0.1) return;
+      try { node.currentTime = into; } catch { /* not ready */ }
+    };
+    const release = (map, id, node) => {
+      node.pause();
+      node.removeAttribute("src");
+      try { node.load(); } catch { /* ignore */ }
+      playersRef.current.delete(node);
+      map.delete(id);
+      lastUsed.current.delete(id);
+    };
     const draw = () => {
       frame = requestAnimationFrame(draw);
       const canvas = canvasRef.current;
@@ -199,15 +339,7 @@ function Preview({ rowsRef, timeRef, playingRef, mutedRef, playersRef, previewOw
           image.src = layer.url;
           images.current.set(layer.url, image);
         }
-        if (layer.kind === "video" && layer.url && !videos.current.has(layer.id)) {
-          const video = document.createElement("video");
-          video.preload = "auto";
-          video.playsInline = true;
-          video.src = layer.url;
-          watchSeek(video);
-          videos.current.set(layer.id, video);
-          playersRef.current.add(video);
-        }
+        if (layer.kind === "video" && layer.url && !videos.current.has(layer.id)) makeVideo(layer.id, layer.url);
         if (layer.kind === "video") {
           const video = videos.current.get(layer.id);
           if (video) {
@@ -237,14 +369,7 @@ function Preview({ rowsRef, timeRef, playingRef, mutedRef, playersRef, previewOw
         row.actions.forEach((action) => {
           if (action.kind !== "audio" || time < action.start || time >= action.end || !action.url) return;
           heard.add(action.id);
-          let audio = audios.current.get(action.id);
-          if (!audio) {
-            audio = new Audio(action.url);
-            audio.preload = "auto";
-            watchSeek(audio);
-            audios.current.set(action.id, audio);
-            playersRef.current.add(audio);
-          }
+          const audio = audios.current.get(action.id) || makeAudio(action.id, action.url);
           const into = mediaInto(action, time);
           if (previewOwnsTime.current) {
             if (!audio.dataset.previewing) {
@@ -262,13 +387,53 @@ function Preview({ rowsRef, timeRef, playingRef, mutedRef, playersRef, previewOw
           audio.volume = motionAt(action, time).opacity;
         });
       });
+      // Look ahead: prepare clips that start soon, so cuts in long files play without a frozen frame.
+      const stamp = performance.now();
+      const upcoming = new Set();
+      rows.forEach((row) => {
+        const audioRow = row.id.startsWith("a");
+        if (audioRow && muted[row.id]) return;
+        row.actions.forEach((action) => {
+          if (!action.url || action.start <= time || action.start - time > LOOKAHEAD) return;
+          if (action.kind === "video" && !audioRow) {
+            if (seen.has(action.id)) return;
+            upcoming.add(action.id);
+            preseek(videos.current.get(action.id) || makeVideo(action.id, action.url), mediaInto(action, action.start));
+          } else if (action.kind === "audio" && audioRow) {
+            upcoming.add(action.id);
+            preseek(audios.current.get(action.id) || makeAudio(action.id, action.url), mediaInto(action, action.start));
+          }
+        });
+      });
+      seen.forEach((id) => lastUsed.current.set(id, stamp));
+      heard.forEach((id) => lastUsed.current.set(id, stamp));
+      upcoming.forEach((id) => lastUsed.current.set(id, stamp));
+
+      // Hold the playhead while a visible video is still seeking (bounded by MAX_STALL).
+      let waiting = false;
+      if (playing && !previewOwnsTime.current) {
+        drawn.forEach((layer) => {
+          const video = layer.kind === "video" ? videos.current.get(layer.id) : null;
+          if (video && (video.seeking || video.readyState < 2)) waiting = true;
+        });
+      }
+      if (waiting) {
+        if (!stallSince) stallSince = stamp;
+        stallRef.current = stamp - stallSince < MAX_STALL;
+      } else {
+        stallSince = 0;
+        stallRef.current = false;
+      }
+
       videos.current.forEach((video, id) => {
-        if (seen.has(id)) return;
+        if (seen.has(id) || upcoming.has(id)) return;
         if (!video.paused) video.pause();
+        if (stamp - (lastUsed.current.get(id) || 0) > IDLE_RELEASE) release(videos.current, id, video);
       });
       audios.current.forEach((audio, id) => {
-        if (heard.has(id)) return;
+        if (heard.has(id) || upcoming.has(id)) return;
         if (!audio.paused) audio.pause();
+        if (stamp - (lastUsed.current.get(id) || 0) > IDLE_RELEASE) release(audios.current, id, audio);
       });
       const alive = new Set();
       rows.forEach((row) => row.actions.forEach((action) => alive.add(action.id)));
@@ -287,7 +452,7 @@ function Preview({ rowsRef, timeRef, playingRef, mutedRef, playersRef, previewOw
     };
     frame = requestAnimationFrame(draw);
     return () => cancelAnimationFrame(frame);
-  }, [rowsRef, timeRef, playingRef, mutedRef, playersRef, previewOwnsTime]);
+  }, [rowsRef, timeRef, playingRef, mutedRef, playersRef, previewOwnsTime, stallRef]);
 
   return <canvas ref={canvasRef} />;
 }
@@ -308,6 +473,8 @@ export default function App() {
   const [files, setFiles] = useState([]);
   const [rows, setRows] = useState([]);
   const [scaleWidth, setScaleWidth] = useState(72);
+  const [rowHeight, setRowHeight] = useState(ROW_HEIGHT);
+  const rowHeightRef = useRef(ROW_HEIGHT);
   const [now, setNow] = useState(0);
   const [playing, setPlaying] = useState(false);
   const [scrollLeft, setScrollLeft] = useState(0);
@@ -315,12 +482,37 @@ export default function App() {
   const [spoken, setSpoken] = useState("");
   const [exporting, setExporting] = useState(false);
   const [exportProgress, setExportProgress] = useState(0);
+  // TRANSCRIPT: const [textOpen, setTextOpen] = useState(false);
+  const exportAbortRef = useRef(null);
+  const exportStartedRef = useRef(0);
+
+  // Closing or reloading the tab mid-export would lose the file: ask first.
+  useEffect(() => {
+    if (!exporting) return undefined;
+    const warn = (event) => {
+      event.preventDefault();
+      event.returnValue = "";
+    };
+    window.addEventListener("beforeunload", warn);
+    return () => window.removeEventListener("beforeunload", warn);
+  }, [exporting]);
+
+  // Progress in the tab title, visible from other tabs.
+  const baseTitle = useRef(document.title);
+  useEffect(() => {
+    if (!exporting) {
+      document.title = baseTitle.current;
+      return;
+    }
+    document.title = "⏳ " + Math.round(Math.max(0, exportProgress) * 100) + "% · " + baseTitle.current;
+  }, [exporting, exportProgress]);
   const [exportOpen, setExportOpen] = useState(false);
   const [exportName, setExportName] = useState("Untitled");
   const [exportResolution, setExportResolution] = useState("1080");
   const [exportQuality, setExportQuality] = useState("recommended");
   const [exportFps, setExportFps] = useState("30");
   const [exportFormat, setExportFormat] = useState("mp4");
+  frameRateRef.current = Math.max(1, Number(exportFps) || 30);
   const rowsRef = useRef(rows);
   const filesRef = useRef(files);
   const dragRef = useRef(null);
@@ -346,6 +538,7 @@ export default function App() {
   const previewTimer = useRef(0);
   const previewOwnsTime = useRef(false);
   const playersRef = useRef(new Set());
+  const stallRef = useRef(false);
   const toggleRef = useRef(() => {});
   const pointerRef = useRef(0);
   const carryRef = useRef(null);
@@ -358,6 +551,7 @@ export default function App() {
   rowsRef.current = rows;
   filesRef.current = files;
   scaleWidthRef.current = scaleWidth;
+  rowHeightRef.current = rowHeight;
   scrollRef.current = scrollLeft;
   playingRef.current = playing;
   selectedRef.current = selectedId;
@@ -376,23 +570,35 @@ export default function App() {
           const url = file.blob ? URL.createObjectURL(file.blob) : (file.remote || "");
           return { ...file, url, duration: file.duration || (file.kind === "image" ? 5 : 0) };
         });
-        const lengths = {};
-        await Promise.all(restored.map(async (file) => {
-          if (file.kind === "audio") file.sound = true;
-          if (file.kind === "video" && file.sound == null) file.sound = await mediaHasSound(file.kind, file.blob, file.url);
-          const actual = await mediaLength(file.kind, file.blob);
-          if (!actual) return;
-          file.duration = file.duration ? Math.min(file.duration, actual) : actual;
-          lengths[file.id] = file.duration;
-        }));
-        const nextRows = repairIds(fitClips((record.rows || []).map(withLane), lengths).filter((row) => row.actions.length));
+        restored.forEach((file) => { if (file.kind === "audio") file.sound = true; });
+        // Show the project right away with the saved durations…
+        const nextRows = repairIds((record.rows || []).map(withLane).filter((row) => row.actions.length));
         if (record.scaleWidth) setScaleWidth(record.scaleWidth);
+        if (record.rowHeight) setRowHeight(record.rowHeight);
         nextRows.forEach((row) => row.actions.forEach((action) => rememberId(action.id)));
         setFiles(restored);
         setRows(linkRows(nextRows, restored));
         if (record.ratio) setRatio(record.ratio);
         if (record.spoken) setSpoken(record.spoken);
         if (record.muted) setMuted(record.muted);
+        ready.current = true;
+        // …then verify only what is unknown, one file at a time, in the background.
+        for (const file of restored) {
+          const patch = {};
+          if (file.kind === "video" && file.sound !== true) {
+            const sound = await mediaHasSound(file.kind, file.blob, file.url);
+            if (sound !== file.sound) patch.sound = sound;
+          }
+          if ((file.kind === "video" || file.kind === "audio") && !(file.duration > 0.05)) {
+            const actual = await mediaLength(file.kind, file.blob);
+            if (actual) patch.duration = actual;
+          }
+          if (!Object.keys(patch).length) continue;
+          setFiles((current) => current.map((item) => item.id === file.id ? { ...item, ...patch } : item));
+          if (patch.duration) {
+            setRows((current) => linkRows(fitClips(current, { [file.id]: patch.duration }), filesRef.current));
+          }
+        }
       }
       ready.current = true;
     }).catch(() => { ready.current = true; });
@@ -402,7 +608,7 @@ export default function App() {
     if (!ready.current) return;
     const timer = setTimeout(() => {
       saveProject({
-        files: files.map(({ id, name, kind, type, blob, remote, duration, sound }) => ({ id, name, kind, type, blob: blob || null, remote: remote || "", duration: duration || 0, sound: !!sound })),
+        files: files.map(({ id, name, kind, type, blob, remote, duration, sound }) => ({ id, name, kind, type, blob: blob || null, remote: remote || "", duration: duration || 0, sound: sound ?? null })),
         rows: rows.map((row) => ({
           id: row.id,
           actions: row.actions.map(({ url, ...action }) => action),
@@ -411,10 +617,11 @@ export default function App() {
         spoken,
         muted,
         scaleWidth,
+        rowHeight,
       }).catch(() => {});
     }, 400);
     return () => clearTimeout(timer);
-  }, [files, rows, ratio, spoken, muted, scaleWidth]);
+  }, [files, rows, ratio, spoken, muted, scaleWidth, rowHeight]);
 
   useEffect(() => {
     const timeline = timelineRef.current;
@@ -423,7 +630,7 @@ export default function App() {
     const apply = (time, immediate) => {
       if (previewOwnsTime.current) return;
       timeRef.current = time;
-      const label = clock(time);
+      const label = frameClock(time);
       if (clockRef.current && clockRef.current.textContent !== label) clockRef.current.textContent = label;
       const stamp = performance.now();
       if (immediate || stamp - painted > 200) {
@@ -470,7 +677,7 @@ export default function App() {
       mediaNodes().forEach((node) => node.pause());
       return;
     }
-    timeline.play({ autoEnd: true });
+    timeline.play({ autoEnd: true, hold: () => stallRef.current });
     mediaNodes().forEach((node) => node.play().catch(() => {}));
   }
   toggleRef.current = togglePlay;
@@ -563,6 +770,14 @@ export default function App() {
     if (!row) return { start, end };
     let left = start;
     let right = end;
+    // Video/audio can't be stretched past the source file: not before its first frame, not after its last.
+    if (action.kind === "video" || action.kind === "audio") {
+      const offset = Math.max(0, action.offset || 0);
+      const file = filesRef.current.find((item) => item.id === action.fileId);
+      const length = Number(file && file.duration);
+      if (dir === "left") left = Math.max(left, action.start - offset);
+      if (dir === "right" && length > 0.05) right = Math.min(right, action.start + (length - offset));
+    }
     row.actions.forEach((other) => {
       if (other.id === action.id) return;
       if (dir === "left" && left < other.end - 0.001 && left < right && right > other.start + 0.001 && left < other.end) {
@@ -762,51 +977,140 @@ export default function App() {
     setSelectedId(null);
   }
 
+  // Hotkeys use event.code (physical key), so they work with any keyboard layout (Russian included).
+  function splitSelected() {
+    if (!selectedRef.current) return;
+    splitAtPlayhead();
+  }
+
+  // Background waveform decoding yields the device to playback.
+  useEffect(() => { setWaveformPaused(playing); }, [playing]);
+
+  const keysRef = useRef({});
+  // ---- Transport navigation (Premiere-style) ----
+  function frameRate() {
+    return Math.max(1, Number(exportFps) || 30);
+  }
+
+  // Moves the playhead; stops playback first, like stepping in Premiere.
+  function jumpTo(time) {
+    const timeline = timelineRef.current;
+    if (!timeline) return;
+    if (playingRef.current) {
+      timeline.pause();
+      mediaNodes().forEach((node) => node.pause());
+    }
+    const end = projectDuration(rowsRef.current);
+    const next = Math.max(0, Math.min(Math.max(end, 0), time));
+    timeline.setTime(next, { reveal: true });
+    setNow(next);
+  }
+
+  function currentTime() {
+    return timelineRef.current ? timelineRef.current.getTime() : 0;
+  }
+
+  // Steps whole frames and lands exactly on the frame grid.
+  function stepFrames(count) {
+    const fps = frameRate();
+    const frame = Math.round(currentTime() * fps);
+    jumpTo((frame + count) / fps);
+  }
+
+  // Previous / next cut: clip starts and ends on any track.
+  function jumpEdit(direction) {
+    const time = currentTime();
+    const points = new Set([0, projectDuration(rowsRef.current)]);
+    rowsRef.current.forEach((row) => row.actions.forEach((action) => {
+      points.add(action.start);
+      points.add(action.end);
+    }));
+    const sorted = [...points].sort((a, b) => a - b);
+    const target = direction > 0
+      ? sorted.find((point) => point > time + 0.001)
+      : [...sorted].reverse().find((point) => point < time - 0.001);
+    if (target != null) jumpTo(target);
+  }
+
+  const goStart = () => jumpTo(0);
+  const goEnd = () => jumpTo(projectDuration(rowsRef.current));
+
+  keysRef.current = { undo, redo, splitAtPlayhead, splitSelected, removeSelected, zoomBy, fitProject, stepFrames, jumpEdit, goStart, goEnd };
+
   useEffect(() => {
     function onKey(event) {
-      if (event.target instanceof Element && event.target.closest("input, textarea, select")) return;
+      if (event.target instanceof Element && event.target.closest("input, textarea, select, [contenteditable='true'], .transcript")) return;
+      const keys = keysRef.current;
+      const code = event.code;
+      const mod = event.ctrlKey || event.metaKey;
+      if (mod && code === "KeyZ") {
+        event.preventDefault();
+        if (event.shiftKey) keys.redo();
+        else keys.undo();
+        return;
+      }
+      if (mod && code === "KeyY") {
+        event.preventDefault();
+        keys.redo();
+        return;
+      }
+      if (mod || event.altKey) return;
+      // Zoom: "+" / "=" and numpad "+" zoom in, "-" and numpad "-" zoom out, "\" fits the whole project.
+      if (code === "Equal" || code === "NumpadAdd" || event.key === "+") {
+        event.preventDefault();
+        keys.zoomBy(1);
+        return;
+      }
+      if (code === "Minus" || code === "NumpadSubtract" || event.key === "-") {
+        event.preventDefault();
+        keys.zoomBy(-1);
+        return;
+      }
+      // Navigation: arrows step frames (Shift = 5 frames), Up/Down jump between cuts, Home/End to start/end.
+      if (code === "ArrowLeft" || code === "ArrowRight") {
+        event.preventDefault();
+        keys.stepFrames((code === "ArrowLeft" ? -1 : 1) * (event.shiftKey ? 5 : 1));
+        return;
+      }
+      if (code === "ArrowUp" || code === "ArrowDown") {
+        event.preventDefault();
+        keys.jumpEdit(code === "ArrowUp" ? -1 : 1);
+        return;
+      }
+      if (code === "Home") {
+        event.preventDefault();
+        keys.goStart();
+        return;
+      }
+      if (code === "End") {
+        event.preventDefault();
+        keys.goEnd();
+        return;
+      }
+      if (code === "Backslash") {
+        event.preventDefault();
+        keys.fitProject();
+        return;
+      }
       if (event.repeat) return;
-      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "z") {
-        event.preventDefault();
-        if (event.shiftKey) redo();
-        else undo();
-        return;
-      }
-      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "y") {
-        event.preventDefault();
-        redo();
-        return;
-      }
-      if (event.key === " " || event.code === "Space") {
+      if (code === "Space") {
         event.preventDefault();
         toggleRef.current();
         return;
       }
-      if (event.key.toLowerCase() === "b") {
+      if (code === "KeyS") {
         event.preventDefault();
-        splitAtPlayhead();
+        keys.splitSelected();
         return;
       }
-      if (event.key !== "Delete" && event.key !== "Backspace") return;
-      event.preventDefault();
-      if (!selectedRef.current) return;
-      const removed = [];
-      const next = rowsRef.current.flatMap((row) => {
-        if (!row.actions.some((action) => action.id === selectedRef.current)) return [row];
-        const actions = row.actions.filter((action) => action.id !== selectedRef.current);
-        if (actions.length) return [{ ...row, actions }];
-        removed.push(row.id);
-        return [];
-      });
-      setRows(next);
-      if (removed.length) {
-        setMuted((map) => {
-          const copy = { ...map };
-          removed.forEach((id) => { delete copy[id]; });
-          return copy;
-        });
+      if (code === "KeyB") {
+        event.preventDefault();
+        keys.splitAtPlayhead();
+        return;
       }
-      setSelectedId(null);
+      if (code !== "Delete" && code !== "Backspace") return;
+      event.preventDefault();
+      keys.removeSelected();
     }
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
@@ -858,12 +1162,21 @@ export default function App() {
         setFiles((current) => current.map((entry) => entry.id === item.id ? { ...entry, sound } : entry));
       });
     }
-    if (next.length) setFiles((current) => [...next, ...current]);
+    if (next.length) {
+      setFiles((current) => [...next, ...current]);
+      track("media_imported", {
+        count: next.length,
+        videos: next.filter((item) => item.kind === "video").length,
+        audios: next.filter((item) => item.kind === "audio").length,
+        images: next.filter((item) => item.kind === "image").length,
+      });
+    }
     return next;
   }
 
   async function placeFile(file, target, start) {
     remember();
+    track("clip_added_to_timeline", { kind: file.kind, source: file.remote ? "library" : "media" });
     const duration = Number(file.duration) > 0.05 ? Number(file.duration) : ((await measure(file.kind, file.url, file.blob)) || 5);
     const action = {
       id: nextId("c"),
@@ -916,6 +1229,8 @@ export default function App() {
   }
 
   function dropPlan(event, file) {
+    const clipHeight = rowHeightRef.current - 12;
+    const laneHeight = rowHeightRef.current;
     const slot = document.querySelector(".timeline-slot");
     const timeline = document.querySelector(".timeline-editor");
     const area = document.querySelector(".timeline-editor-edit-area");
@@ -928,17 +1243,17 @@ export default function App() {
     const areaBox = area.getBoundingClientRect();
     const px = scaleWidthRef.current || 72;
     const x = event.clientX - timelineBox.left + scrollRef.current;
-    const time = Math.max(0, ((x - START_LEFT) / px) * SCALE);
+    const time = Math.max(0, (x - START_LEFT) / px);
     const dockBox = dock.getBoundingClientRect();
-    const width = Math.max(18, (file.duration || 5) * (px / SCALE));
-    const left = timelineBox.left - dockBox.left + START_LEFT + time * (px / SCALE) - scrollRef.current;
+    const width = Math.max(18, (file.duration || 5) * px);
+    const left = timelineBox.left - dockBox.left + START_LEFT + time * px - scrollRef.current;
     const lanes = [...document.querySelectorAll(".timeline-editor-edit-row[data-row]")];
     const list = rowsRef.current;
     const seam = 14;
     const audio = file.kind === "audio";
     const kind = audio ? "audio" : "video";
     const prefix = audio ? "a" : "v";
-    const seated = (rect) => rect.top - dockBox.top + (rect.height - CLIP_HEIGHT) / 2;
+    const seated = (rect) => rect.top - dockBox.top + (rect.height - clipHeight) / 2;
     const mine = [];
     lanes.forEach((el) => {
       const row = list.find((item) => item.id === el.dataset.row);
@@ -946,7 +1261,7 @@ export default function App() {
     });
     const freshAt = (index, line, above) => {
       const areaTop = areaBox.top - dockBox.top;
-      let top = above ? line - CLIP_HEIGHT - 4 : line + (ROW_HEIGHT - CLIP_HEIGHT) / 2;
+      let top = above ? line - clipHeight - 4 : line + (laneHeight - clipHeight) / 2;
       if (above) top = Math.max(areaTop, top);
       return {
         fresh: true,
@@ -954,7 +1269,7 @@ export default function App() {
         index,
         time,
         line: lanes.length ? line : null,
-        box: { left, top, width, height: CLIP_HEIGHT },
+        box: { left, top, width, height: clipHeight },
       };
     };
     if (!mine.length) {
@@ -993,7 +1308,7 @@ export default function App() {
           row: item.row,
           time,
           line: null,
-          box: { left, top: seated(rect), width, height: CLIP_HEIGHT },
+          box: { left, top: seated(rect), width, height: clipHeight },
         };
       }
     }
@@ -1004,7 +1319,7 @@ export default function App() {
         row: mine[0].row,
         time,
         line: null,
-        box: { left, top: seated(rect), width, height: CLIP_HEIGHT },
+        box: { left, top: seated(rect), width, height: clipHeight },
       };
     }
     const index = mine[mine.length - 1].index + 1;
@@ -1096,11 +1411,40 @@ export default function App() {
 
   async function exportVideo() {
     if (exporting || !hasTimeline) return;
-    setExporting(true);
-    setExportProgress(0);
     const extension = exportFormat === "mov" ? ".mov" : ".mp4";
     const clean = (exportName || "Untitled").replace(/[\\/:*?"<>|]/g, "").trim() || "Untitled";
     const downloadName = clean.replace(/\.(mp4|mov)$/i, "") + extension;
+    // Open the Save dialog first, while we still have the click (browsers require it).
+    let target = null;
+    try {
+      target = await openExportTarget(downloadName, exportFormat);
+    } catch (error) {
+      if (error && error.name === "AbortError") return; // user closed the Save dialog
+      target = null;
+    }
+    const controller = new AbortController();
+    exportAbortRef.current = controller;
+    exportStartedRef.current = performance.now();
+    setExporting(true);
+    setExportProgress(0);
+    let shown = 0;
+    const progress = (value) => {
+      const stamp = performance.now();
+      if (value < 1 && stamp - shown < 250) return; // don't re-render the whole app every frame
+      shown = stamp;
+      setExportProgress(value);
+    };
+    const exportInfo = {
+      resolution: Number(exportResolution),
+      fps: Number(exportFps),
+      quality: exportQuality,
+      format: exportFormat,
+      ratio,
+      video_seconds: Math.round(projectDuration(rowsRef.current)),
+      clips: rowsRef.current.reduce((sum, row) => sum + row.actions.length, 0),
+      saved_to_disk: !!target,
+    };
+    track("export_started", exportInfo);
     try {
       const blob = await renderMp4({
         rows: rowsRef.current,
@@ -1111,42 +1455,96 @@ export default function App() {
         fps: Number(exportFps),
         quality: exportQuality,
         format: exportFormat,
-        onProgress: setExportProgress,
+        onProgress: progress,
+        target,
+        signal: controller.signal,
       });
-      const url = URL.createObjectURL(blob);
-      const link = document.createElement("a");
-      link.href = url;
-      link.download = downloadName;
-      link.click();
-      setTimeout(() => URL.revokeObjectURL(url), 15000);
+      if (blob) {
+        const url = URL.createObjectURL(blob);
+        const link = document.createElement("a");
+        link.href = url;
+        link.download = downloadName;
+        link.click();
+        setTimeout(() => URL.revokeObjectURL(url), 15000);
+      }
       setExportProgress(1);
       setExportOpen(false);
-    } catch {
-      setExportProgress(-1);
+      track("export_completed", { ...exportInfo, took_seconds: Math.round((performance.now() - exportStartedRef.current) / 1000) });
+    } catch (error) {
+      const cancelled = error && error.name === "AbortError";
+      setExportProgress(cancelled ? 0 : -1);
+      track(cancelled ? "export_cancelled" : "export_failed", {
+        ...exportInfo,
+        progress: Math.round(Math.max(0, exportProgress) * 100),
+        ...(cancelled ? {} : { error: String((error && error.name) || "Error") }),
+      });
     } finally {
+      exportAbortRef.current = null;
       setExporting(false);
     }
   }
 
-  function zoomBy(step) {
+  // Pixels per second that make the whole project fit on screen.
+  function fitScale() {
+    const view = timelineRef.current?.getViewportWidth?.() || 800;
+    const length = Math.max(1, projectDuration(rowsRef.current));
+    return Math.max(ZOOM_MIN, Math.min(ZOOM_MAX, (view - START_LEFT - 24) / length));
+  }
+
+  function clampScale(value) {
+    return Math.max(Math.min(24, fitScale()), Math.min(ZOOM_MAX, value));
+  }
+
+  // Zoom always pivots on the playhead (like Premiere Pro), wherever the mouse is.
+  // If the playhead is off screen, it is brought to the middle of the view.
+  function zoomTo(value) {
     const current = scaleWidthRef.current;
-    const index = ZOOMS.reduce((best, value, item) => (Math.abs(value - current) < Math.abs(ZOOMS[best] - current) ? item : best), 0);
-    const next = ZOOMS[Math.max(0, Math.min(ZOOMS.length - 1, index + step))];
-    if (next === current) return;
+    const next = clampScale(value);
+    if (Math.abs(next - current) < 1e-6) return;
     const time = timelineRef.current ? timelineRef.current.getTime() : 0;
-    const screen = START_LEFT + time * current - scrollRef.current;
+    const view = timelineRef.current?.getViewportWidth?.() || 800;
+    let screen = START_LEFT + time * current - scrollRef.current;
+    if (screen < 0 || screen > view) screen = view / 2;
     setScaleWidth(next);
     requestAnimationFrame(() => timelineRef.current?.setScrollLeft(Math.max(0, START_LEFT + time * next - screen)));
+  }
+
+  function zoomBy(step) {
+    zoomTo(scaleWidthRef.current * Math.pow(ZOOM_STEP, step));
+  }
+
+  function rowsBy(step) {
+    setRowHeight((current) => Math.round(Math.max(ROW_MIN, Math.min(ROW_MAX, current * Math.pow(1.15, step)))));
+  }
+
+  function fitProject() {
+    setScaleWidth(fitScale());
+    requestAnimationFrame(() => timelineRef.current?.setScrollLeft(0));
   }
 
   useEffect(() => {
     if (!supabase) return undefined;
     let alive = true;
     supabase.auth.getSession().then(({ data }) => {
-      if (alive) setAccount(data.session?.user ?? null);
+      if (!alive) return;
+      setAccount(data.session?.user ?? null);
+      if (data.session?.user) identify(data.session.user.id);
     });
-    const { data } = supabase.auth.onAuthStateChange((_event, session) => {
+    const { data } = supabase.auth.onAuthStateChange((event, session) => {
       setAccount(session?.user ?? null);
+      if (event === "SIGNED_IN" && session?.user) {
+        identify(session.user.id);
+        const seen = "ph-signed-in:" + session.user.id;
+        if (!sessionStorage.getItem(seen)) {
+          sessionStorage.setItem(seen, "1");
+          track("signed_in");
+        }
+      }
+      if (event === "SIGNED_OUT") {
+        track("signed_out");
+        resetIdentity();
+        Object.keys(sessionStorage).filter((item) => item.startsWith("ph-signed-in:")).forEach((item) => sessionStorage.removeItem(item));
+      }
     });
     return () => {
       alive = false;
@@ -1158,6 +1556,11 @@ export default function App() {
     const dock = dockRef.current;
     if (!dock) return;
     function onWheel(event) {
+      if (event.altKey) {
+        event.preventDefault();
+        rowsBy(event.deltaY < 0 ? 1 : -1);
+        return;
+      }
       if (!event.ctrlKey && !event.metaKey) return;
       event.preventDefault();
       zoomBy(event.deltaY < 0 ? 1 : -1);
@@ -1260,7 +1663,7 @@ export default function App() {
       const progress = Math.min(1, (now - started) / (fade * 1000));
       const at = from + (until - from) * progress;
       timeRef.current = at;
-      if (clockRef.current) clockRef.current.textContent = clock(at);
+      if (clockRef.current) clockRef.current.textContent = frameClock(at);
       if (progress < 1) {
         previewTimer.current = window.requestAnimationFrame(run);
         return;
@@ -1400,9 +1803,9 @@ export default function App() {
     };
   }
 
-  function publicClipFrom(path, title) {
+  function publicClipFrom(path, title, author = null, userId = null) {
     const { data } = supabase.storage.from("public-media").getPublicUrl(path);
-    return { path, url: data.publicUrl, name: title };
+    return { path, url: data.publicUrl, name: title, author, userId };
   }
 
   useEffect(() => {
@@ -1410,11 +1813,19 @@ export default function App() {
     let cancel = false;
     const term = searchText.trim().replace(/[%_]/g, "");
     const handle = setTimeout(async () => {
-      let request = supabase.from("videos").select("id, title, path").order("created_at", { ascending: false }).limit(100);
+      let request = supabase.from("videos").select("id, title, path, user_id").order("created_at", { ascending: false }).limit(100);
       if (term) request = request.ilike("title", "%" + term + "%");
       const { data } = await request;
       if (cancel) return;
-      setPublicClips((data || []).map((item) => publicClipFrom(item.path, item.title)));
+      // Authors: one query for all the clips on screen (works even if the profiles table is not set up yet).
+      const ids = [...new Set((data || []).map((item) => item.user_id).filter(Boolean))];
+      const authors = {};
+      if (ids.length) {
+        const { data: people } = await supabase.from("profiles").select("id, nickname, avatar_url").in("id", ids);
+        (people || []).forEach((person) => { authors[person.id] = { nickname: person.nickname, avatar: person.avatar_url }; });
+      }
+      if (cancel) return;
+      setPublicClips((data || []).map((item) => publicClipFrom(item.path, item.title, authors[item.user_id] || null, item.user_id)));
     }, term ? 200 : 0);
     return () => {
       cancel = true;
@@ -1438,7 +1849,9 @@ export default function App() {
       path,
     });
     if (rowError) throw new Error(rowError.message);
-    setPublicClips((current) => [publicClipFrom(path, name), ...current.filter((item) => item.path !== path)]);
+    track("library_clip_uploaded", { seconds: Math.round((Math.min(end, start + 5) - start) * 10) / 10 });
+    const me = { nickname: nicknameOf(account), avatar: pictureOf(account) };
+    setPublicClips((current) => [publicClipFrom(path, name, me, account.id), ...current.filter((item) => item.path !== path)]);
     closeClipDraft();
   }
 
@@ -1464,17 +1877,35 @@ export default function App() {
   return (
     <div className="app">
       <header className="top">
-        <div>{hasAudio ? files.find((file) => file.kind === "audio").name : "Untitled"}</div>
+        <div className="brand">
+          <img className="brand-mark" src="/icon.png" alt="" width="24" height="24" />
+          <span className="brand-name">nurlax</span>
+          <span className="brand-sep">/</span>
+          <span className="brand-project">Untitled</span>
+        </div>
         <div className="top-actions">
-        <a className="contact" href={TELEGRAM_URL || undefined} target="_blank" rel="noreferrer" aria-label="Telegram" title="Telegram" onClick={(event) => {
-      if (!TELEGRAM_URL) event.preventDefault();
-    }}
-  >
-    <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
-      <path d="M11.944 0A12 12 0 0 0 0 12a12 12 0 0 0 12 12 12 12 0 0 0 12-12A12 12 0 0 0 12 0a12 12 0 0 0-.056 0zm4.962 7.224c.1-.002.321.023.465.14a.506.506 0 0 1 .171.325c.016.093.036.306.02.472-.18 1.898-.962 6.502-1.36 8.627-.168.9-.499 1.201-.82 1.23-.696.065-1.225-.46-1.9-.902-1.056-.693-1.653-1.124-2.678-1.8-1.185-.78-.417-1.21.258-1.91.177-.184 3.247-2.977 3.307-3.23.007-.032.014-.15-.056-.212s-.174-.041-.249-.024c-.106.024-1.793 1.14-5.061 3.345-.48.33-.913.49-1.302.48-.428-.008-1.252-.241-1.865-.44-.752-.245-1.349-.374-1.297-.789.027-.216.325-.437.893-.663 3.498-1.524 5.83-2.529 6.998-3.014 3.332-1.386 4.025-1.627 4.476-1.635z" />
-    </svg>
-  </a>
+          <a className="top-link" href={"mailto:" + CONTACT_EMAIL} title={CONTACT_EMAIL}>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5.5" width="18" height="13" rx="2.5" /><path d="m4 7.5 8 5.5 8-5.5" /></svg>
+            Contact
+          </a>
+          <a className="telegram" href={TELEGRAM_URL} target="_blank" rel="noreferrer" aria-label="Telegram community" title="Telegram community">
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <circle cx="12" cy="12" r="9" fill="#fff" />
+              <path fill="#2AABEE" d="M11.944 0A12 12 0 0 0 0 12a12 12 0 0 0 12 12 12 12 0 0 0 12-12A12 12 0 0 0 12 0a12 12 0 0 0-.056 0zm4.962 7.224c.1-.002.321.023.465.14a.506.506 0 0 1 .171.325c.016.093.036.306.02.472-.18 1.898-.962 6.502-1.36 8.627-.168.9-.499 1.201-.82 1.23-.696.065-1.225-.46-1.9-.902-1.056-.693-1.653-1.124-2.678-1.8-1.185-.78-.417-1.21.258-1.91.177-.184 3.247-2.977 3.307-3.23.007-.032.014-.15-.056-.212s-.174-.041-.249-.024c-.106.024-1.793 1.14-5.061 3.345-.48.33-.913.49-1.302.48-.428-.008-1.252-.241-1.865-.44-.752-.245-1.349-.374-1.297-.789.027-.216.325-.437.893-.663 3.498-1.524 5.83-2.529 6.998-3.014 3.332-1.386 4.025-1.627 4.476-1.635z" />
+            </svg>
+          </a>
           <button className="export" type="button" disabled={!hasTimeline} onClick={openExport}>Export</button>
+          <AccountMenu
+            supabase={supabase}
+            account={account}
+            onNickname={(userId, nickname) => setPublicClips((current) => current.map((clip) => (
+              clip.userId === userId ? { ...clip, author: { ...(clip.author || {}), nickname } } : clip
+            )))}
+            onSignIn={() => {
+              setAuthError(supabase ? "" : "Sign-in is not connected yet.");
+              setAuthOpen(true);
+            }}
+          />
         </div>
       </header>
       <nav className="rail">
@@ -1545,30 +1976,51 @@ export default function App() {
               <div className="pin-grid">
                 {publicClips.length === 0 && searchText.trim() && <p>Nothing matches.</p>}
                 {publicClips.map((clip) => (
-                  <div key={clip.path} className="pin-card">
-                    <div className="thumb">
+                  <article key={clip.path} className="pin-card">
+                    <div
+                      className="pin-media"
+                      onPointerEnter={(event) => {
+                        const video = event.currentTarget.querySelector("video");
+                        if (video && video.paused) video.play().catch(() => {});
+                      }}
+                      onPointerLeave={(event) => {
+                        const video = event.currentTarget.querySelector("video");
+                        if (!video) return;
+                        video.pause();
+                        video.muted = true;
+                        event.currentTarget.classList.remove("loud");
+                        try { video.currentTime = 0; } catch { /* not ready */ }
+                      }}
+                    >
                       <video
                         src={clip.url}
                         playsInline
+                        muted
+                        loop
                         preload="metadata"
                         draggable={false}
                         onLoadedMetadata={(event) => {
                           const node = event.currentTarget;
-                          if (node.videoWidth && node.videoHeight) node.style.aspectRatio = node.videoWidth + " / " + node.videoHeight;
                           const mark = node.parentElement.querySelector(".tile-time");
                           if (mark && node.duration) mark.textContent = clock(node.duration);
                         }}
                         onClick={(event) => {
+                          // Hover plays silently; a click turns the sound on/off.
                           const node = event.currentTarget;
-                          if (node.paused) node.play();
-                          else node.pause();
+                          node.muted = !node.muted;
+                          node.parentElement.classList.toggle("loud", !node.muted);
+                          if (node.paused) node.play().catch(() => {});
                         }}
                       />
                       <span className="tile-time" />
+                      <span className="pin-sound" aria-hidden="true">
+                        <Icon name="volume" />
+                      </span>
                       <button
-                        className="tile-plus"
+                        className="pin-add"
                         type="button"
                         aria-label="Add to timeline"
+                        title="Add to timeline"
                         onClick={(event) => {
                           event.stopPropagation();
                           const video = event.currentTarget.parentElement.querySelector("video");
@@ -1578,8 +2030,18 @@ export default function App() {
                         <Icon name="plus" />
                       </button>
                     </div>
-                    <b>{clip.name}</b>
-                  </div>
+                    <div className="pin-info">
+                      <p className="pin-title" title={clip.name}>{clip.name}</p>
+                      <div className="pin-author">
+                        {clip.author && (
+                          <>
+                            <Avatar picture={clip.author.avatar} name={clip.author.nickname} size={18} />
+                            <span>{clip.author.nickname}</span>
+                          </>
+                        )}
+                      </div>
+                    </div>
+                  </article>
                 ))}
               </div>
             </div>
@@ -1593,7 +2055,7 @@ export default function App() {
       </section>
       <section className="stage">
           <div className={"monitor r-" + ratio.replace(":", "-")}>
-            <Preview rowsRef={rowsRef} timeRef={timeRef} playingRef={playingRef} mutedRef={mutedRef} playersRef={playersRef} previewOwnsTime={previewOwnsTime} />
+            <Preview rowsRef={rowsRef} timeRef={timeRef} playingRef={playingRef} mutedRef={mutedRef} playersRef={playersRef} previewOwnsTime={previewOwnsTime} stallRef={stallRef} />
             <div
               className="stage-hit"
               ref={monitorRef}
@@ -1613,24 +2075,52 @@ export default function App() {
               <button key={item} type="button" className={ratio === item ? "on" : ""} onClick={() => setRatio(item)}>{item}</button>
             ))}
           </div>
+        {/* TRANSCRIPT:
+        {textOpen && (
+          <TranscriptPanel
+            rows={rows}
+            files={files}
+            selectedId={selectedId}
+            now={now}
+            makeId={() => nextId("c")}
+            onSeek={(time) => {
+              timelineRef.current?.setTime(time);
+              setNow(time);
+            }}
+            onApply={(rowId, actions) => {
+              remember();
+              setRows((current) => current.map((row) => row.id === rowId ? { ...row, actions } : row));
+            }}
+            onClose={() => setTextOpen(false)}
+          />
+        )}
+        */}
       </section>
       <section className="dock" ref={dockRef}>
         <div className="transport">
+          <button type="button" aria-label="Go to start" onClick={goStart}><Icon name="toStart" />{tip("Go to start", "Home")}</button>
+          <button type="button" aria-label="Previous frame" onClick={() => stepFrames(-1)}><Icon name="frameBack" />{tip("Previous frame", "←")}</button>
           <button className="play" type="button" aria-label={playing ? "Pause" : "Play"} onClick={togglePlay}>
             <Icon name={playing ? "pause" : "play"} />
+            {tip(playing ? "Pause" : "Play", "Space")}
           </button>
-          <span className="clock" ref={clockRef}>{clock(now)}</span>
-          <button type="button" aria-label="Undo" title="Undo" disabled={!canUndo} onClick={undo}><Icon name="undo" /></button>
-          <button type="button" aria-label="Redo" title="Redo" disabled={!canRedo} onClick={redo}><Icon name="redo" /></button>
-          <button type="button" aria-label="Delete" title="Delete" disabled={!selectedId} onClick={removeSelected}><Icon name="trash" /></button>
+          <button type="button" aria-label="Next frame" onClick={() => stepFrames(1)}><Icon name="frameNext" />{tip("Next frame", "→")}</button>
+          <button type="button" aria-label="Go to end" onClick={goEnd}><Icon name="toEnd" />{tip("Go to end", "End")}</button>
+          <span className="clock" ref={clockRef}>{frameClock(now)}</span>
+          <span className="clock total">/ {clock(projectDuration(rows))}</span>
+          <button type="button" aria-label="Undo" disabled={!canUndo} onClick={undo}><Icon name="undo" />{tip("Undo", MOD + "+Z")}</button>
+          <button type="button" aria-label="Redo" disabled={!canRedo} onClick={redo}><Icon name="redo" />{tip("Redo", MOD + "+Y")}</button>
+          <button type="button" aria-label="Delete" disabled={!selectedId} onClick={removeSelected}><Icon name="trash" />{tip("Delete", "Del")}</button>
           
-          <button type="button" aria-label="Upload" title="Upload" disabled={!selectedId} onClick={openTrimForSelected}><Icon name="upload" /></button>
-          <button type="button" aria-label="Split" title="Split" disabled={!canSplit} onClick={splitAtPlayhead}><Icon name="split" /></button>
+          <button type="button" aria-label="Upload" disabled={!selectedId} onClick={openTrimForSelected}><Icon name="upload" />{tip("Upload clip")}</button>
+          <button type="button" aria-label="Split" disabled={!canSplit} onClick={splitAtPlayhead}><Icon name="split" />{tip("Split", "S")}</button>
+          {/* TRANSCRIPT: <button type="button" aria-label="Text editing" title="Edit by text" className={textOpen ? "on" : ""} onClick={() => setTextOpen((open) => !open)}><Icon name="text" /></button> */}
           {/* <button type="button" onClick={() => addTrack("video")}>Video track</button>
           <button type="button" onClick={() => addTrack("audio")}>Audio track</button> */}
           <div className="zoom">
-            <button type="button" aria-label="Zoom out" title="Zoom out" onClick={() => zoomBy(-1)}><Icon name="zoomOut" /></button>
-            <button type="button" aria-label="Zoom in" title="Zoom in" onClick={() => zoomBy(1)}><Icon name="zoomIn" /></button>
+            <button type="button" aria-label="Zoom out" onClick={() => zoomBy(-1)}><Icon name="zoomOut" />{tip("Zoom out", "−")}</button>
+            <button type="button" aria-label="Zoom in" onClick={() => zoomBy(1)}><Icon name="zoomIn" />{tip("Zoom in", "+")}</button>
+            <button type="button" aria-label="Fit project" onClick={fitProject}><Icon name="fit" />{tip("Fit project", "\\")}</button>
           </div>
         </div>
         <div className="timeline-wrap">
@@ -1639,12 +2129,13 @@ export default function App() {
             <div className="head-list" ref={headsRef}>
             {rows.map((row) => {
               const audible = row.actions.some((action) => action.kind === "video" || action.kind === "audio" || action.sound);
-              if (!audible) return <div key={row.id} className="head" />;
+              if (!audible) return <div key={row.id} className="head" style={{ height: rowHeight }} />;
               return (
                 <button
                   key={row.id}
                   type="button"
                   className={"head" + (row.id.startsWith("a") ? " audio" : "") + (muted[row.id] ? " off" : "")}
+                  style={{ height: rowHeight }}
                   aria-label={muted[row.id] ? "Unmute track" : "Mute track"}
                   aria-pressed={!!muted[row.id]}
                   onClick={() => setMuted((current) => ({ ...current, [row.id]: !current[row.id] }))}
@@ -1661,7 +2152,9 @@ export default function App() {
           editorData={rows}
           scaleWidth={scaleWidth}
           startLeft={START_LEFT}
-          rowHeight={ROW_HEIGHT}
+          rowHeight={rowHeight}
+          onZoom={(value) => setScaleWidth(clampScale(value))}
+          onRowHeight={(value) => setRowHeight(Math.round(Math.max(ROW_MIN, Math.min(ROW_MAX, value))))}
           onActionMoveStart={({ action, row }) => {
             remember();
             beginLift(action, row);
@@ -1705,6 +2198,23 @@ export default function App() {
               style={action.kind === "image" ? { backgroundImage: "url(\"" + action.url + "\")" } : undefined}
             >
               <span>{action.name}</span>
+              {(action.kind === "audio" || (action.kind === "video" && action.sound !== false)) && (() => {
+                const file = files.find((item) => item.id === action.fileId);
+                if (action.kind === "video" && file && file.sound === false) return null;
+                const height = rowHeight - 12;
+                return (
+                  <Waveform
+                    sourceKey={action.fileId || action.url}
+                    blob={file?.blob || null}
+                    url={file?.url || action.url}
+                    offset={Math.max(0, action.offset || 0)}
+                    span={Math.max(0, action.end - action.start)}
+                    width={(action.end - action.start) * scaleWidth}
+                    height={height}
+                    color={action.kind === "audio" ? "rgba(190, 255, 230, 0.8)" : "rgba(255, 255, 255, 0.7)"}
+                  />
+                );
+              })()}
               {action.id === selectedId && ["enter", "exit"].map((side) => {
                 const neighbor = neighborOf(action, side);
                 const active = side === "enter"
@@ -1777,7 +2287,7 @@ export default function App() {
       {authOpen && (
         <div className="export-sheet" role="presentation" onClick={() => { if (!authBusy) setAuthOpen(false); }}>
           <div className="export-card" onClick={(event) => event.stopPropagation()}>
-            <h2>Create account</h2>
+            <h2>Sign in</h2>
             <p>Use Google. The first time this creates your account.</p>
             {authError && <p className="export-error">{authError}</p>}
             <div className="export-actions">
@@ -1787,56 +2297,99 @@ export default function App() {
           </div>
         </div>
       )}
-      {exportOpen && (
-        <div className="export-sheet" role="presentation" onClick={() => { if (!exporting) setExportOpen(false); }}>
-          <form
-            className="export-card"
-            onClick={(event) => event.stopPropagation()}
-            onSubmit={(event) => { event.preventDefault(); exportVideo(); }}
-          >
-            <h2>Export</h2>
-            <label>
-              Name
-              <input value={exportName} onChange={(event) => setExportName(event.target.value)} disabled={exporting} />
-            </label>
-            <label>
-              Resolution
-              <select value={exportResolution} onChange={(event) => setExportResolution(event.target.value)} disabled={exporting}>
-                <option value="480">480P</option>
-                <option value="720">720P</option>
-                <option value="1080">1080P</option>
-              </select>
-              <small>{exportPixels.width}×{exportPixels.height}</small>
-            </label>
-            <label>
-              Quality
-              <select value={exportQuality} onChange={(event) => setExportQuality(event.target.value)} disabled={exporting}>
-                <option value="recommended">Recommended</option>
-                <option value="high">High</option>
-              </select>
-            </label>
-            <label>
-              Frame rate
-              <select value={exportFps} onChange={(event) => setExportFps(event.target.value)} disabled={exporting}>
-                {[24, 25, 30, 50, 60].map((rate) => <option key={rate} value={rate}>{rate} fps</option>)}
-              </select>
-            </label>
-            <label>
-              Format
-              <select value={exportFormat} onChange={(event) => setExportFormat(event.target.value)} disabled={exporting}>
-                <option value="mp4">MP4</option>
-                <option value="mov">MOV</option>
-              </select>
-            </label>
-            {exporting && <div className="export-bar"><span style={{ width: Math.round(exportProgress * 100) + "%" }} /></div>}
-            {exportProgress < 0 && <p className="export-error">Export failed.</p>}
-            <div className="export-actions">
-              <button type="button" disabled={exporting} onClick={() => setExportOpen(false)}>Cancel</button>
-              <button className="export" type="submit" disabled={exporting}>{exporting ? "Exporting " + Math.round(exportProgress * 100) + "%" : "Export"}</button>
-            </div>
-          </form>
-        </div>
-      )}
+      {exportOpen && (() => {
+        const length = projectDuration(rows);
+        const extension = exportFormat === "mov" ? ".mov" : ".mp4";
+        const percent = Math.round(Math.max(0, exportProgress) * 100);
+        const spent = exporting ? (performance.now() - exportStartedRef.current) / 1000 : 0;
+        const left = exporting && exportProgress > 0.03 ? spent / exportProgress - spent : null;
+        return (
+          <div className="export-sheet" role="presentation" onClick={() => { if (!exporting) setExportOpen(false); }}>
+            <form
+              className="xp"
+              onClick={(event) => event.stopPropagation()}
+              onSubmit={(event) => { event.preventDefault(); exportVideo(); }}
+            >
+              <header className="xp-head">
+                <h2>{exporting ? "Exporting…" : "Export video"}</h2>
+                {!exporting && (
+                  <button type="button" className="xp-close" aria-label="Close" onClick={() => setExportOpen(false)}>
+                    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18" /></svg>
+                  </button>
+                )}
+              </header>
+
+              {!exporting && (
+                <>
+                  <label className="xp-name">
+                    <span>File name</span>
+                    <div>
+                      <input value={exportName} onChange={(event) => setExportName(event.target.value)} spellCheck={false} />
+                      <em>{extension}</em>
+                    </div>
+                  </label>
+
+                  <div className="xp-row">
+                    <span>Resolution</span>
+                    <Segmented label="Resolution" value={exportResolution} onChange={setExportResolution}
+                      options={[["480", "480p"], ["720", "720p"], ["1080", "1080p"]]} />
+                  </div>
+                  <div className="xp-row">
+                    <span>Frame rate</span>
+                    <Segmented label="Frame rate" value={exportFps} onChange={setExportFps}
+                      options={[24, 25, 30, 50, 60].map((rate) => [String(rate), String(rate)])} />
+                  </div>
+                  <div className="xp-row">
+                    <span>Quality</span>
+                    <Segmented label="Quality" value={exportQuality} onChange={setExportQuality}
+                      options={[["recommended", "Standard"], ["high", "High"]]} />
+                  </div>
+                  <div className="xp-row">
+                    <span>Format</span>
+                    <Segmented label="Format" value={exportFormat} onChange={setExportFormat}
+                      options={[["mp4", "MP4"], ["mov", "MOV"]]} />
+                  </div>
+
+                  <div className="xp-summary">
+                    <span>{exportPixels.width}×{exportPixels.height}</span>
+                    <span>{clock(length)}</span>
+                    <span>≈ {estimateSize(exportPixels.width, exportPixels.height, Number(exportFps) || 30, length, exportQuality)}</span>
+                  </div>
+                  {exportProgress < 0 && <p className="export-error">Export failed. Try again, or a lower resolution.</p>}
+                </>
+              )}
+
+              {exporting && (
+                <div className="xp-progress">
+                  <div className="xp-percent">{percent}<small>%</small></div>
+                  <div className="xp-bar"><span style={{ width: percent + "%" }} /></div>
+                  <div className="xp-times">
+                    <span>{clock(spent)} elapsed</span>
+                    <span>{left != null ? "~" + clock(left) + " left" : "Estimating…"}</span>
+                  </div>
+                  <p className="export-keep" role="status" dir="auto">
+                    <span aria-hidden="true">⚠</span>{keepTabOpenText()}
+                  </p>
+                </div>
+              )}
+
+              <footer className="xp-actions">
+                {exporting ? (
+                  <button type="button" className="xp-ghost" onClick={() => exportAbortRef.current?.abort()}>Stop export</button>
+                ) : (
+                  <>
+                    <button type="button" className="xp-ghost" onClick={() => setExportOpen(false)}>Cancel</button>
+                    <button className="xp-primary" type="submit">
+                      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11" /><path d="m7 10 5 5 5-5" /><path d="M5 19h14" /></svg>
+                      Export
+                    </button>
+                  </>
+                )}
+              </footer>
+            </form>
+          </div>
+        );
+      })()}
     </div>
   );
 }
