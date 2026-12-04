@@ -31,24 +31,7 @@ function tip(label, ...keys) {
 }
 // "Don't close the tab" in the user's browser language.
 const KEEP_TAB_OPEN = {
-  ru: "Не закрывайте вкладку, пока идёт экспорт",
-  uk: "Не закривайте вкладку, доки триває експорт",
-  be: "Не закрывайце ўкладку, пакуль ідзе экспарт",
-  kk: "Экспорт аяқталғанша қойындыны жаппаңыз",
-  uz: "Eksport tugaguncha varaqni yopmang",
   en: "Don't close this tab until the export is done",
-  es: "No cierres esta pestaña hasta que termine la exportación",
-  pt: "Não feche esta aba até a exportação terminar",
-  de: "Tab nicht schließen, bis der Export fertig ist",
-  fr: "Ne fermez pas cet onglet avant la fin de l'export",
-  it: "Non chiudere la scheda finché l'esportazione non è finita",
-  pl: "Nie zamykaj karty, dopóki eksport się nie zakończy",
-  tr: "Dışa aktarma bitene kadar sekmeyi kapatmayın",
-  zh: "导出完成前请勿关闭此标签页",
-  ja: "書き出しが終わるまでこのタブを閉じないでください",
-  ko: "내보내기가 끝날 때까지 탭을 닫지 마세요",
-  ar: "لا تغلق علامة التبويب حتى ينتهي التصدير",
-  hi: "निर्यात पूरा होने तक यह टैब बंद न करें",
 };
 
 function keepTabOpenText() {
