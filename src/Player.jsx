@@ -17,6 +17,7 @@ export function Player({ src, onMissing }) {
   const [shown, setShown] = useState(true);
   const [scrubbing, setScrubbing] = useState(false);
   const [loaded, setLoaded] = useState(false);
+  const [autoMuted, setAutoMuted] = useState(false); // the browser refused sound on autoplay
 
   // Start with sound if the browser allows it, muted otherwise.
   useEffect(() => {
@@ -24,6 +25,7 @@ export function Player({ src, onMissing }) {
     if (!video) return;
     video.play().catch(() => {
       video.muted = true;
+      setAutoMuted(true);
       video.play().catch(() => {});
     });
   }, [src]);
@@ -63,6 +65,19 @@ export function Player({ src, onMissing }) {
     const video = videoRef.current;
     if (!video) return;
     video.muted = !video.muted;
+    if (!video.muted) video.volume = 1;
+    setAutoMuted(false);
+    poke();
+  }
+
+  // After a muted autoplay the first tap anywhere turns the sound on.
+  function unmute() {
+    const video = videoRef.current;
+    if (!video) return;
+    video.muted = false;
+    video.volume = 1;
+    setAutoMuted(false);
+    if (video.paused) video.play().catch(() => {});
     poke();
   }
 
@@ -72,7 +87,12 @@ export function Player({ src, onMissing }) {
     const video = videoRef.current;
     if (document.fullscreenElement) document.exitFullscreen();
     else if (box?.requestFullscreen) box.requestFullscreen().catch(() => {});
-    else if (video?.webkitEnterFullscreen) video.webkitEnterFullscreen(); // iPhone
+    else if (video?.webkitEnterFullscreen) {
+      // iPhone: the system player has no way to unmute, so bring the sound back before entering it.
+      video.muted = false;
+      setAutoMuted(false);
+      video.webkitEnterFullscreen();
+    }
   }
 
   function seekTo(clientX) {
@@ -113,10 +133,11 @@ export function Player({ src, onMissing }) {
       tabIndex={0}
       onKeyDown={keys}
       onPointerMove={(event) => { if (event.pointerType === "mouse") poke(); }}
-      onPointerLeave={() => { if (playing) setShown(false); }}
+      onPointerLeave={(event) => { if (event.pointerType === "mouse" && playing) setShown(false); }}
       onClick={() => {
+        if (autoMuted) unmute();
         // On touch the first tap only reveals the controls, like YouTube.
-        if (!visible && matchMedia("(pointer: coarse)").matches) poke();
+        else if (!visible && matchMedia("(pointer: coarse)").matches) poke();
         else togglePlay();
       }}
     >
@@ -134,6 +155,13 @@ export function Player({ src, onMissing }) {
         onTimeUpdate={(event) => { if (!playing) setTime(event.currentTarget.currentTime); }}
         onError={onMissing}
       />
+
+      {autoMuted && (
+        <button type="button" className="player-unmute" onClick={(event) => { event.stopPropagation(); unmute(); }}>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9.5h3.5L12 6v12l-4.5-3.5H4z" /><path d="m16 9.5 5 5M21 9.5l-5 5" /></svg>
+          Tap for sound
+        </button>
+      )}
 
       {loaded && !playing && (
         <span className="player-big" aria-hidden="true">

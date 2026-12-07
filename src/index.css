@@ -1768,6 +1768,26 @@ button, input { font: inherit; color: inherit; }
   pointer-events: none;
 }
 .player-big svg { width: 28px; height: 28px; margin-left: 3px; fill: #fff; }
+.player-unmute {
+  position: absolute;
+  top: 10px;
+  left: 10px;
+  z-index: 2;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  height: 34px;
+  padding: 0 14px 0 11px;
+  border: 0;
+  border-radius: 17px;
+  background: rgba(0, 0, 0, 0.65);
+  color: #fff;
+  font: inherit;
+  font-size: 13.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.player-unmute svg { width: 17px; height: 17px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 .player-bar {
   position: absolute;
   left: 0;
