@@ -6,11 +6,11 @@ import { supabase } from "./supabase.js";
 import { track } from "./analytics.js";
 import { trimVideo } from "./trim.js";
 import { AccountMenu, nicknameOf } from "./AccountMenu.jsx";
-import { TrimSheet, measureVideo } from "./TrimSheet.jsx";
+import { MAX_CLIP_SECONDS, TrimSheet, measureVideo } from "./TrimSheet.jsx";
 import { extractAudio, ingestClip, searchApiEnabled, searchClips } from "./searchApi.js";
 import { useAccount } from "./useAccount.js";
 import { SignInSheet } from "./SignInSheet.jsx";
-import { DownloadButton, ShareButton, clipLink } from "./share.jsx";
+import { DownloadButton, ShareButton, watchHref } from "./share.jsx";
 
 const SKELETONS = 12;
 
@@ -75,7 +75,7 @@ export function Library() {
   // Search (debounced): by meaning through the Worker when there is a query, newest first otherwise.
   useEffect(() => {
     if (!ready) return undefined;
-    if (!account || !supabase) {
+    if (!supabase) {
       setClips([]);
       setLoading(false);
       return undefined;
@@ -156,7 +156,7 @@ export function Library() {
 
   async function upload({ file, start, end, name, hashtags }) {
     if (!supabase || !account) throw new Error("Sign in before uploading.");
-    const clip = await trimVideo(file, start, Math.min(end, start + 5));
+    const clip = await trimVideo(file, start, Math.min(end, start + MAX_CLIP_SECONDS));
     const safe = name.replace(/[^\w\-]+/g, " ").trim().slice(0, 60) || "clip";
     const path = account.id + "/" + Date.now() + "-" + safe + ".mp4";
     const { error } = await supabase.storage.from("public-media").upload(path, clip, { contentType: "video/mp4", upsert: false });
@@ -174,13 +174,13 @@ export function Library() {
       const { error: rowError } = await supabase.from("videos").insert({ user_id: account.id, title: name, path });
       if (rowError) throw new Error(rowError.message);
     }
-    track("library_clip_uploaded", { seconds: Math.round((Math.min(end, start + 5) - start) * 10) / 10 });
+    track("library_clip_uploaded", { seconds: Math.round((Math.min(end, start + MAX_CLIP_SECONDS) - start) * 10) / 10 });
     setClips((current) => [clipFrom(path, name, { nickname: nicknameOf(account) }, account.id), ...current.filter((item) => item.path !== path)]);
     closeDraft();
   }
 
   const searching = query.trim().length > 0;
-  const showSkeleton = !ready || (account && loading && clips.length === 0);
+  const showSkeleton = !ready || (loading && clips.length === 0);
 
   return (
     <div className="lib">
@@ -195,21 +195,13 @@ export function Library() {
       </TopBar>
 
       <main className="lib-inner lib-main">
-        {ready && !account ? (
-          <div className="lib-empty">
-            <h2>Short moments, ready for your edits</h2>
-            <p>Sign in to browse the library and share your own clips.</p>
-            <button className="lib-primary" type="button" onClick={() => setSignIn("")}>Sign in</button>
-          </div>
-        ) : (
-          <div className={"lib-grid" + (loading && clips.length > 0 ? " refreshing" : "")} aria-busy={loading}>
-            {showSkeleton && Array.from({ length: SKELETONS }, (_, index) => <SkeletonCard key={index} />)}
-            {!showSkeleton && !loading && clips.length === 0 && (
-              <p className="lib-none">{searching ? "Nothing matches “" + query.trim() + "”." : "No clips yet. Be the first to upload one."}</p>
-            )}
-            {!showSkeleton && clips.map((clip) => <ClipCard key={clip.path} clip={clip} />)}
-          </div>
-        )}
+        <div className={"lib-grid" + (loading && clips.length > 0 ? " refreshing" : "")} aria-busy={loading}>
+          {showSkeleton && Array.from({ length: SKELETONS }, (_, index) => <SkeletonCard key={index} />)}
+          {!showSkeleton && !loading && clips.length === 0 && (
+            <p className="lib-none">{searching ? "Nothing matches “" + query.trim() + "”." : "No clips yet. Be the first to upload one."}</p>
+          )}
+          {!showSkeleton && clips.map((clip) => <ClipCard key={clip.path} clip={clip} />)}
+        </div>
       </main>
 
       <input ref={pickRef} type="file" accept="video/*" hidden onChange={onPick} />
@@ -240,9 +232,6 @@ function SkeletonCard() {
   );
 }
 
-// Only one clip plays with sound at a time.
-let loudVideo = null;
-
 // One tile: plays silently while on screen; the corner button turns its sound on and off.
 function ClipCard({ clip }) {
   const [loaded, setLoaded] = useState(false);
@@ -262,7 +251,6 @@ function ClipCard({ clip }) {
     return () => {
       observer.disconnect();
       video.removeEventListener("volumechange", quiet);
-      if (loudVideo === video) loudVideo = null;
     };
   }, []);
 
@@ -270,8 +258,10 @@ function ClipCard({ clip }) {
     const video = videoRef.current;
     if (!video) return;
     if (video.muted) {
-      if (loudVideo && loudVideo !== video) loudVideo.muted = true;
-      loudVideo = video;
+      // Only one clip plays with sound at a time: silence every other tile.
+      document.querySelectorAll(".clip-media video").forEach((other) => {
+        if (other !== video) other.muted = true;
+      });
       video.muted = false;
       if (video.paused) video.play().catch(() => {});
     } else {
@@ -303,7 +293,7 @@ function ClipCard({ clip }) {
       </div>
       <div className="clip-meta">
         <div className="clip-text">
-          <a className="clip-title" href={clipLink(clip.path)} title={clip.name}>{clip.name}</a>
+          <a className="clip-title" href={watchHref(clip.path)} title={clip.name}>{clip.name}</a>
           {nickname && <span className="clip-author">{nickname}</span>}
         </div>
         <div className="clip-actions">

@@ -7,15 +7,16 @@ export const searchApiEnabled = Boolean(API);
 
 async function token() {
   const { data } = await supabase.auth.getSession();
-  const value = data.session?.access_token;
-  if (!value) throw new Error("Sign in first.");
-  return value;
+  return data.session?.access_token || "";
 }
 
-async function call(route, init = {}) {
+// Signed-in calls carry the user's token; search also works without one.
+async function call(route, init = {}, { needsAccount = false } = {}) {
+  const value = await token();
+  if (!value && needsAccount) throw new Error("Sign in first.");
   const res = await fetch(API + route, {
     ...init,
-    headers: { ...(init.headers || {}), Authorization: "Bearer " + (await token()) },
+    headers: { ...(init.headers || {}), ...(value ? { Authorization: "Bearer " + value } : {}) },
   });
   const body = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(body.error || "Search service error " + res.status);
@@ -34,8 +35,18 @@ export async function ingestClip({ path, title, tags, audio }) {
   form.append("path", path);
   form.append("title", title);
   form.append("tags", tags || "");
-  if (audio) form.append("audio", audio, "audio.wav");
-  return call("/ingest", { method: "POST", body: form });
+  if (audio) form.append("audio_b64", await toBase64(audio));
+  return call("/ingest", { method: "POST", body: form }, { needsAccount: true });
+}
+
+// Base64 without the data: prefix; FileReader does it natively, much faster than a JS loop.
+function toBase64(blob) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result).split(",")[1] || "");
+    reader.onerror = () => reject(reader.error);
+    reader.readAsDataURL(blob);
+  });
 }
 
 // 16 kHz mono WAV of a clip's sound track, or null when it has none / it cannot be decoded.

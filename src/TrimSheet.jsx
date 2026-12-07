@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 
-const MAX = 5;
+export const MAX_CLIP_SECONDS = 15;
+const DEFAULT_SECONDS = 5; // initial selection; the edges can stretch it up to MAX
+const MAX = MAX_CLIP_SECONDS;
 const MIN = 0.3;
 
 function stamp(seconds) {
@@ -52,9 +54,9 @@ export function TrimSheet({ file, url, duration, onClose, onSend }) {
   const videoRef = useRef(null);
   const stripRef = useRef(null);
   const dragRef = useRef(null);
-  const rangeRef = useRef({ start: 0, end: Math.min(duration, MAX) });
+  const rangeRef = useRef({ start: 0, end: Math.min(duration, DEFAULT_SECONDS) });
   const [start, setStart] = useState(0);
-  const [end, setEnd] = useState(Math.min(duration, MAX));
+  const [end, setEnd] = useState(Math.min(duration, DEFAULT_SECONDS));
   const [name, setName] = useState("");
   const [hashtags, setHashtags] = useState("");
   const [busy, setBusy] = useState(false);
@@ -62,7 +64,6 @@ export function TrimSheet({ file, url, duration, onClose, onSend }) {
   const [playing, setPlaying] = useState(false);
   const wasPlaying = useRef(false);
   const frames = useFrames(url, duration);
-
   useEffect(() => {
     rangeRef.current = { start, end };
   }, [start, end]);
@@ -147,7 +148,7 @@ export function TrimSheet({ file, url, duration, onClose, onSend }) {
       return;
     }
     if (end - start > MAX + 0.02) {
-      setError("Keep the clip within 5 seconds.");
+      setError("Keep the clip within " + MAX + " seconds.");
       return;
     }
     setBusy(true);
@@ -223,7 +224,7 @@ export function TrimSheet({ file, url, duration, onClose, onSend }) {
               <i className="trim-handle right" onPointerDown={(event) => onDown(event, "end")} />
             </div>
           </div>
-          <p className="trim-hint"><b>{stamp(end - start)}</b> selected · up to 0:05. Drag the edges or the frame.</p>
+          <p className="trim-hint"><b>{stamp(end - start)}</b> selected · up to {stamp(MAX)}. Drag the edges or the frame.</p>
 
           <label className="trim-field">
             <span>Title</span>

@@ -1,0 +1,4 @@
+# Cloudflare Pages: tell every crawler not to index or follow anything on the site,
+# including files that cannot carry a <meta name="robots"> tag.
+/*
+  X-Robots-Tag: noindex, nofollow, noarchive, nosnippet, noimageindex

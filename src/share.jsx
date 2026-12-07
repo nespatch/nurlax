@@ -2,9 +2,17 @@ import { useEffect, useRef, useState } from "react";
 import { supabase } from "./supabase.js";
 import { track } from "./analytics.js";
 
-// Watch-page links: /?v=<storage path>.
+// Public address of the site: shared links always point here, even when shared from localhost or a preview build.
+export const SITE_URL = "https://nurlax.pages.dev";
+
+// Watch page on this site (for links inside the app).
+export function watchHref(path) {
+  return "/?v=" + encodeURIComponent(path);
+}
+
+// Watch-page link for sharing: always on the public domain.
 export function clipLink(path) {
-  return window.location.origin + "/?v=" + encodeURIComponent(path);
+  return SITE_URL + watchHref(path);
 }
 
 export function watchPathFromUrl() {

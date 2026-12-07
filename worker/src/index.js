@@ -4,10 +4,10 @@
 //   Text: SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY, ALLOWED_ORIGINS (comma separated), MIN_SCORE (0.45).
 //   Secrets: SUPABASE_SECRET_KEY, ADMIN_TOKEN (optional, only for /backfill).
 //
-// POST /ingest   multipart: path, title, tags (space/comma separated), audio? (16 kHz mono WAV)
+// POST /ingest   multipart: path, title, tags (space/comma separated), audio_b64? or audio? (16 kHz mono WAV)
 //                → transcribes the audio (Whisper), embeds title+tags and the speech (bge-m3),
 //                  inserts the row into public.videos. Auth: the user's Supabase access token.
-// GET  /search?q=… → embeds the query and calls public.match_videos with the user's token.
+// GET  /search?q=… → embeds the query and calls public.match_videos (user's token, or as a visitor without one).
 // POST /backfill → embeds title+tags for rows that have no meta_emb yet. Auth: Bearer ADMIN_TOKEN.
 
 const WHISPER = "@cf/openai/whisper-large-v3-turbo";
@@ -34,12 +34,13 @@ export default {
   },
 };
 
+// Open to signed-out visitors too: without a token the query runs as the anon role.
 async function search(request, env) {
-  const token = bearer(request);
+  const token = optionalBearer(request);
   const q = (new URL(request.url).searchParams.get("q") || "").trim().slice(0, 200);
   if (!q) return { clips: [] };
-  const [, [vector]] = await Promise.all([userFrom(token, env), embed(env, [q])]);
-  const rows = await rest(env, token, "rpc/match_videos", {
+  const [, [vector]] = await Promise.all([token ? userFrom(token, env) : null, embed(env, [q])]);
+  const rows = await rest(env, token || "anon", "rpc/match_videos", {
     method: "POST",
     body: JSON.stringify({
       query_emb: toPg(vector),
@@ -59,13 +60,17 @@ async function ingest(request, env) {
   const title = String(form.get("title") || "").trim().slice(0, 120);
   const tags = parseTags(String(form.get("tags") || ""));
   const audio = form.get("audio");
+  const audioBase64 = String(form.get("audio_b64") || ""); // preferred: encoded in the browser, saves Worker CPU
   if (!title) throw new HttpError(400, "Title is required.");
   if (!path.startsWith(user.id + "/") || path.includes("..")) throw new HttpError(403, "Wrong clip path.");
 
   let transcript = null;
-  if (audio && typeof audio !== "string" && audio.size > 0) {
+  if (audioBase64) {
+    if (audioBase64.length > MAX_AUDIO * 1.37) throw new HttpError(413, "Audio is too large.");
+    transcript = await transcribe(env, audioBase64);
+  } else if (audio && typeof audio !== "string" && audio.size > 0) {
     if (audio.size > MAX_AUDIO) throw new HttpError(413, "Audio is too large.");
-    transcript = await transcribe(env, await audio.arrayBuffer());
+    transcript = await transcribe(env, toBase64(await audio.arrayBuffer()));
   }
 
   const texts = [metaText(title, tags)];
@@ -105,8 +110,8 @@ async function backfill(request, env) {
 
 // --- AI ---
 
-async function transcribe(env, buffer) {
-  const out = await env.AI.run(WHISPER, { audio: toBase64(buffer), vad_filter: true });
+async function transcribe(env, base64) {
+  const out = await env.AI.run(WHISPER, { audio: base64, vad_filter: true });
   const segments = Array.isArray(out?.segments) ? out.segments : null;
   // Whisper invents text on silence; keep only segments it believes contain speech.
   const text = segments
@@ -145,8 +150,11 @@ function secretKey(env) {
 
 // token = the user's access token (JWT), or null to act as the server with the secret key.
 // New Supabase keys are not JWTs: they go only in "apikey", never in "Authorization: Bearer".
+// token = "anon" for a signed-out visitor: publishable key alone.
 async function rest(env, token, route, init) {
-  const auth = token
+  const auth = token === "anon"
+    ? { apikey: publishableKey(env), ...(publishableKey(env).startsWith("eyJ") ? { Authorization: "Bearer " + publishableKey(env) } : {}) }
+    : token
     ? { apikey: publishableKey(env), Authorization: "Bearer " + token }
     : { apikey: secretKey(env), ...(secretKey(env).startsWith("eyJ") ? { Authorization: "Bearer " + secretKey(env) } : {}) };
   const res = await fetch(env.SUPABASE_URL + "/rest/v1/" + route, {
@@ -182,6 +190,11 @@ function toBase64(buffer) {
   let binary = "";
   for (let i = 0; i < bytes.length; i += 0x8000) binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
   return btoa(binary);
+}
+
+function optionalBearer(request) {
+  const header = request.headers.get("Authorization") || "";
+  return header.startsWith("Bearer ") ? header.slice(7) : "";
 }
 
 function bearer(request) {
