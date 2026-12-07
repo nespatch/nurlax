@@ -1,4 +1,8 @@
 // nurlax search API on Cloudflare Workers AI: the browser never downloads a model.
+// Deployed by hand in the Cloudflare dashboard (Edit code → paste → Deploy). Settings there:
+//   Bindings: Workers AI named AI.
+//   Text: SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY, ALLOWED_ORIGINS (comma separated), MIN_SCORE (0.45).
+//   Secrets: SUPABASE_SECRET_KEY, ADMIN_TOKEN (optional, only for /backfill).
 //
 // POST /ingest   multipart: path, title, tags (space/comma separated), audio? (16 kHz mono WAV)
 //                → transcribes the audio (Whisper), embeds title+tags and the speech (bge-m3),
@@ -68,7 +72,7 @@ async function ingest(request, env) {
   if (transcript) texts.push(transcript);
   const [metaEmb, transcriptEmb] = await embed(env, texts);
 
-  const [row] = await rest(env, env.SUPABASE_SERVICE_ROLE_KEY, "videos", {
+  const [row] = await rest(env, null, "videos", {
     method: "POST",
     headers: { Prefer: "return=representation" },
     body: JSON.stringify({
@@ -86,12 +90,12 @@ async function ingest(request, env) {
 
 async function backfill(request, env) {
   if (!env.ADMIN_TOKEN || bearer(request) !== env.ADMIN_TOKEN) throw new HttpError(401, "Unauthorized");
-  const rows = await rest(env, env.SUPABASE_SERVICE_ROLE_KEY,
+  const rows = await rest(env, null,
     "videos?select=path,title,tags&meta_emb=is.null&limit=50", { method: "GET" });
   if (!rows.length) return { updated: 0, remaining: false };
   const vectors = await embed(env, rows.map((row) => metaText(row.title, row.tags || [])));
   for (let i = 0; i < rows.length; i += 1) {
-    await rest(env, env.SUPABASE_SERVICE_ROLE_KEY, "videos?path=eq." + encodeURIComponent(rows[i].path), {
+    await rest(env, null, "videos?path=eq." + encodeURIComponent(rows[i].path), {
       method: "PATCH",
       body: JSON.stringify({ meta_emb: toPg(vectors[i]) }),
     });
@@ -123,19 +127,32 @@ async function embed(env, texts) {
 
 async function userFrom(token, env) {
   const res = await fetch(env.SUPABASE_URL + "/auth/v1/user", {
-    headers: { apikey: env.SUPABASE_ANON_KEY, Authorization: "Bearer " + token },
+    headers: { apikey: publishableKey(env), Authorization: "Bearer " + token },
   });
   if (!res.ok) throw new HttpError(401, "Sign in again.");
   return res.json();
 }
 
+// Keys: SUPABASE_PUBLISHABLE_KEY (sb_publishable_…) and SUPABASE_SECRET_KEY (sb_secret_…).
+// The legacy names SUPABASE_ANON_KEY / SUPABASE_SERVICE_ROLE_KEY are still read as a fallback.
+function publishableKey(env) {
+  return env.SUPABASE_PUBLISHABLE_KEY || env.SUPABASE_ANON_KEY;
+}
+
+function secretKey(env) {
+  return env.SUPABASE_SECRET_KEY || env.SUPABASE_SERVICE_ROLE_KEY;
+}
+
+// token = the user's access token (JWT), or null to act as the server with the secret key.
+// New Supabase keys are not JWTs: they go only in "apikey", never in "Authorization: Bearer".
 async function rest(env, token, route, init) {
-  const key = token === env.SUPABASE_SERVICE_ROLE_KEY ? token : env.SUPABASE_ANON_KEY;
+  const auth = token
+    ? { apikey: publishableKey(env), Authorization: "Bearer " + token }
+    : { apikey: secretKey(env), ...(secretKey(env).startsWith("eyJ") ? { Authorization: "Bearer " + secretKey(env) } : {}) };
   const res = await fetch(env.SUPABASE_URL + "/rest/v1/" + route, {
     ...init,
     headers: {
-      apikey: key,
-      Authorization: "Bearer " + token,
+      ...auth,
       "Content-Type": "application/json",
       ...(init.headers || {}),
     },

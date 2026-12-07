@@ -55,7 +55,7 @@ export function TrimSheet({ file, url, duration, onClose, onSend }) {
   const rangeRef = useRef({ start: 0, end: Math.min(duration, MAX) });
   const [start, setStart] = useState(0);
   const [end, setEnd] = useState(Math.min(duration, MAX));
-  const [name, setName] = useState(file.name.replace(/\.[^.]+$/, ""));
+  const [name, setName] = useState("");
   const [hashtags, setHashtags] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -142,7 +142,7 @@ export function TrimSheet({ file, url, duration, onClose, onSend }) {
       setError("Name the clip.");
       return;
     }
-    if (!hashtags) {
+    if (!hashtagss) {
       setError("Add hashtags for the clip.");
       return;
     }
@@ -189,47 +189,53 @@ export function TrimSheet({ file, url, duration, onClose, onSend }) {
   const left = (start / duration) * 100;
   const width = ((end - start) / duration) * 100;
 
+  const ready = name.trim() && hashtags.trim() && !busy;
+
   return (
     <div className="trim-sheet" role="presentation">
-      <div className="trim-card">
-        <div className="trim-stage">
-          <video ref={videoRef} className="trim-video" src={url} playsInline onClick={togglePlay} />
-          <button
-            className={"trim-play" + (playing ? " on" : "")}
-            type="button"
-            aria-label={playing ? "Pause" : "Play"}
-            title={playing ? "Pause (Space)" : "Play (Space)"}
-            onClick={togglePlay}
-          >
-            <svg viewBox="0 0 24 24" aria-hidden="true">
-              {playing ? <><path d="M9 5v14" /><path d="M15 5v14" /></> : <path d="M8 5.5v13l11-6.5z" />}
-            </svg>
+      <div className="trim-card" role="dialog" aria-modal="true" aria-label="New clip">
+        <header className="trim-top">
+          <button className="trim-x" type="button" onClick={onClose} disabled={busy} aria-label="Cancel">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18" /></svg>
           </button>
-        </div>
-        <label className="trim-name">
-          Desribe clip
-          <input placeholder="стример орет в ответ на оскорбления" onChange={(event) => setName(event.target.value)} maxLength={80} disabled={busy} />
-        </label>
-        <label className="trim-hashtags">
-          Hashtags for clip
-          <input placeholder="#example #hashtags" onChange={(event) => setHashtags(event.target.value)} maxLength={120} disabled={busy} />
-        </label>
-        <div className="trim-strip" ref={stripRef}>
-          <div className="trim-frames">
-            {frames.map((frame, index) => <img key={index} src={frame} alt="" />)}
+          <h2>New clip</h2>
+          <button className={"trim-send" + (ready ? " ready" : "")} type="button" onClick={send} disabled={busy}>
+            {busy ? "Uploading…" : "Upload"}
+          </button>
+        </header>
+
+        <div className="trim-body">
+          <div className="trim-stage" onClick={togglePlay}>
+            <video ref={videoRef} className="trim-video" src={url} playsInline />
+            {!playing && (
+              <span className="trim-play" aria-hidden="true">
+                <svg viewBox="0 0 24 24"><path d="M8 5.5v13l11-6.5z" /></svg>
+              </span>
+            )}
           </div>
-          <div className="trim-window" style={{ left: left + "%", width: width + "%" }} onPointerDown={(event) => onDown(event, "move")}>
-            <b>{stamp(end - start)}</b>
-            <i className="trim-handle left" onPointerDown={(event) => onDown(event, "start")} />
-            <i className="trim-handle right" onPointerDown={(event) => onDown(event, "end")} />
+
+          <div className="trim-strip" ref={stripRef}>
+            <div className="trim-frames">
+              {frames.map((frame, index) => <img key={index} src={frame} alt="" />)}
+            </div>
+            <div className="trim-window" style={{ left: left + "%", width: width + "%" }} onPointerDown={(event) => onDown(event, "move")}>
+              <i className="trim-handle left" onPointerDown={(event) => onDown(event, "start")} />
+              <i className="trim-handle right" onPointerDown={(event) => onDown(event, "end")} />
+            </div>
           </div>
-        </div>
-        <p className="trim-hint">Up to 5 seconds. Drag the edges or the clip itself.</p>
-        {error && <p className="export-error">{error}</p>}
-        <p className="trim-rights">By clicking Upload, you confirm that you own the rights to this clip and allow anyone on nurlax to use it in their own videos.</p>
-        <div className="export-actions">
-          <button type="button" onClick={onClose} disabled={busy}>Cancel</button>
-          <button className="export" type="button" onClick={send} disabled={busy}>{busy ? "Uploading…" : "Upload"}</button>
+          <p className="trim-hint"><b>{stamp(end - start)}</b> selected · up to 0:05. Drag the edges or the frame.</p>
+
+          <label className="trim-field">
+            <span>Title</span>
+            <input value={name} placeholder="What happens in the clip" onChange={(event) => setName(event.target.value)} maxLength={80} disabled={busy} enterKeyHint="next" />
+          </label>
+          <label className="trim-field">
+            <span>Hashtags</span>
+            <input value={hashtags} placeholder="#funny #reaction" onChange={(event) => setHashtags(event.target.value)} maxLength={120} disabled={busy} enterKeyHint="done" autoCapitalize="none" />
+          </label>
+
+          {error && <p className="export-error">{error}</p>}
+          <p className="trim-rights">By uploading, you confirm you own the rights to this clip and allow anyone on nurlax to use it in their videos.</p>
         </div>
       </div>
     </div>

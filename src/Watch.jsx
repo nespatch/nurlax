@@ -1,0 +1,76 @@
+import { useEffect, useState } from "react";
+import "@fontsource/inter/400.css";
+import "@fontsource/inter/500.css";
+import "@fontsource/inter/600.css";
+import { supabase } from "./supabase.js";
+import { track } from "./analytics.js";
+import { SearchBox, TopBar } from "./Library.jsx";
+import { Player } from "./Player.jsx";
+import { DownloadButton, ShareButton } from "./share.jsx";
+import { useAccount } from "./useAccount.js";
+import { SignInSheet } from "./SignInSheet.jsx";
+
+// Watch page for a shared link (/?v=<path>): one player, open to everyone, no sign-in needed.
+export function Watch({ path }) {
+  const { account } = useAccount();
+  const [info, setInfo] = useState(null); // { title, nickname } once loaded
+  const [missing, setMissing] = useState(false);
+  const [signIn, setSignIn] = useState(null);
+  const [query, setQuery] = useState("");
+  const url = supabase ? supabase.storage.from("public-media").getPublicUrl(path).data.publicUrl : "";
+
+  useEffect(() => {
+    track("clip_watch_opened");
+    if (!supabase) return;
+    supabase.rpc("clip_by_path", { clip_path: path }).then(({ data, error }) => {
+      if (error) console.warn("clip_by_path failed (was supabase/watch.sql run?):", error.message);
+      const row = Array.isArray(data) ? data[0] : null;
+      setInfo({ title: row?.title || "Untitled clip", nickname: row?.nickname || "" });
+    });
+  }, [path]);
+
+  useEffect(() => {
+    if (info) document.title = info.title + " · nurlax";
+  }, [info]);
+
+  function search(term) {
+    const value = term.trim();
+    window.location.href = value ? "/?q=" + encodeURIComponent(value) : "/";
+  }
+
+  return (
+    <div className="lib">
+      <TopBar account={account} onSignIn={() => setSignIn("")} onNickname={() => {}}>
+        <SearchBox value={query} onChange={setQuery} onSubmit={search} />
+      </TopBar>
+      <main className="lib-inner watch">
+        {missing
+          ? <div className="watch-missing">This clip is no longer available.</div>
+          : <Player src={url} onMissing={() => setMissing(true)} />}
+        <div className="watch-meta">
+          <div className="watch-text">
+            {info ? (
+              <>
+                <h1 className="watch-title">{info.title}</h1>
+                {info.nickname && <span className="clip-author">{info.nickname}</span>}
+              </>
+            ) : (
+              <>
+                <span className="skeleton-line" style={{ width: "70%", height: 18 }} />
+                <span className="skeleton-line short" style={{ width: "30%" }} />
+              </>
+            )}
+          </div>
+          {!missing && (
+            <div className="watch-actions">
+              <ShareButton path={path} title={info?.title || "Clip"} label />
+              <DownloadButton path={path} title={info?.title || "clip"} label />
+            </div>
+          )}
+        </div>
+        <a className="watch-more" href="/">← More moments</a>
+      </main>
+      {signIn !== null && <SignInSheet message={signIn} onClose={() => setSignIn(null)} />}
+    </div>
+  );
+}
