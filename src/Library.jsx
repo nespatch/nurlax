@@ -10,7 +10,7 @@ import { MAX_CLIP_SECONDS, TrimSheet, measureVideo } from "./TrimSheet.jsx";
 import { extractAudio, ingestClip, searchApiEnabled, searchClips } from "./searchApi.js";
 import { useAccount } from "./useAccount.js";
 import { SignInSheet } from "./SignInSheet.jsx";
-import { DownloadButton, ShareButton, watchHref } from "./share.jsx";
+import { DownloadButton, ShareButton, TELEGRAM_URL, watchHref } from "./share.jsx";
 
 const SKELETONS = 12;
 
@@ -29,7 +29,15 @@ export function TopBar({ account, onSignIn, onNickname, children }) {
             <img src="/icon.png" alt="" width="26" height="26" />
             <span>nurlax</span>
           </a>
-          <AccountMenu supabase={supabase} account={account} onNickname={onNickname} onSignIn={onSignIn} />
+          <div className="lib-top-actions">
+            <a className="telegram" href={TELEGRAM_URL} target="_blank" rel="noreferrer" aria-label="Telegram community" title="Telegram community" onClick={() => track("telegram_clicked")}>
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <circle cx="12" cy="12" r="9" fill="#fff" />
+                <path fill="#2AABEE" d="M11.944 0A12 12 0 0 0 0 12a12 12 0 0 0 12 12 12 12 0 0 0 12-12A12 12 0 0 0 12 0a12 12 0 0 0-.056 0zm4.962 7.224c.1-.002.321.023.465.14a.506.506 0 0 1 .171.325c.016.093.036.306.02.472-.18 1.898-.962 6.502-1.36 8.627-.168.9-.499 1.201-.82 1.23-.696.065-1.225-.46-1.9-.902-1.056-.693-1.653-1.124-2.678-1.8-1.185-.78-.417-1.21.258-1.91.177-.184 3.247-2.977 3.307-3.23.007-.032.014-.15-.056-.212s-.174-.041-.249-.024c-.106.024-1.793 1.14-5.061 3.345-.48.33-.913.49-1.302.48-.428-.008-1.252-.241-1.865-.44-.752-.245-1.349-.374-1.297-.789.027-.216.325-.437.893-.663 3.498-1.524 5.83-2.529 6.998-3.014 3.332-1.386 4.025-1.627 4.476-1.635z" />
+              </svg>
+            </a>
+            <AccountMenu supabase={supabase} account={account} onNickname={onNickname} onSignIn={onSignIn} />
+          </div>
         </div>
         {children}
       </div>
@@ -83,6 +91,7 @@ export function Library() {
     let cancel = false;
     const term = query.trim().replace(/[%_]/g, "");
     const aborter = new AbortController();
+    let logTimer = 0;
     setLoading(true);
     const titleSearch = async () => {
       let request = supabase.from("videos").select("title, path, user_id").order("created_at", { ascending: false }).limit(120);
@@ -92,9 +101,11 @@ export function Library() {
     };
     const handle = setTimeout(async () => {
       let data;
+      let mode = "title";
       if (term && searchApiEnabled) {
         try {
           data = await searchClips(term, aborter.signal);
+          mode = "semantic";
         } catch (err) {
           if (cancel) return;
           console.warn("Semantic search failed, falling back to titles:", err);
@@ -113,11 +124,14 @@ export function Library() {
       if (cancel) return;
       setClips((data || []).map((item) => clipFrom(item.path, item.title, authors[item.user_id] || null, item.user_id)));
       setLoading(false);
+      // Logged once the person stops typing for a moment, so "c", "ca", "cat" count as one search.
+      if (term) logTimer = setTimeout(() => track("search_performed", { query: term, results: (data || []).length, mode }), 1200);
     }, term ? 350 : 0);
     return () => {
       cancel = true;
       aborter.abort();
       clearTimeout(handle);
+      clearTimeout(logTimer);
     };
   }, [ready, account, query]);
 
@@ -174,7 +188,7 @@ export function Library() {
       const { error: rowError } = await supabase.from("videos").insert({ user_id: account.id, title: name, path });
       if (rowError) throw new Error(rowError.message);
     }
-    track("library_clip_uploaded", { seconds: Math.round((Math.min(end, start + MAX_CLIP_SECONDS) - start) * 10) / 10 });
+    track("clip_uploaded", { clip: path, seconds: Math.round((Math.min(end, start + MAX_CLIP_SECONDS) - start) * 10) / 10, tags: String(hashtags || "").split(/[\s,]+/).filter(Boolean).length });
     setClips((current) => [clipFrom(path, name, { nickname: nicknameOf(account) }, account.id), ...current.filter((item) => item.path !== path)]);
     closeDraft();
   }
@@ -233,14 +247,13 @@ function SkeletonCard() {
 }
 
 // Only one tile plays at a time, so phones never decode a dozen videos at once.
-// Who plays: the tile with sound on, else the one under the mouse, else the most visible one (top-left on a tie).
+// Who plays: the tile whose sound button was pressed last (until it leaves the screen), else the most visible one (top-left on a tie).
 // Tiles far off screen drop their video entirely, which frees the decoder and its memory.
 const playback = (() => {
   const seen = new Map(); // video -> how much of it is on screen, 0..1
   const nearCallbacks = new Map(); // video -> setNear
   let active = null;
-  let loud = null;
-  let hovered = null;
+  let chosen = null; // the tile whose sound button was pressed last
   let visible = null;
   let near = null;
 
@@ -267,12 +280,12 @@ const playback = (() => {
   }
 
   function pick() {
-    if (loud && !(seen.get(loud) > 0)) {
-      // The loud tile scrolled away: silence it and let another one take over.
-      loud.muted = true;
-      loud = null;
+    if (chosen && !(seen.get(chosen) > 0)) {
+      // The chosen tile scrolled away: silence it and let another one take over.
+      chosen.muted = true;
+      chosen = null;
     }
-    const next = loud || (hovered && seen.get(hovered) > 0 ? hovered : null) || mostVisible();
+    const next = chosen || mostVisible();
     if (next !== active) {
       active?.pause();
       active = next;
@@ -293,27 +306,22 @@ const playback = (() => {
         seen.delete(video);
         nearCallbacks.delete(video);
         if (active === video) active = null;
-        if (loud === video) loud = null;
-        if (hovered === video) hovered = null;
+        if (chosen === video) chosen = null;
         pick();
       };
     },
-    hover(video, on) {
-      if (on) hovered = video;
-      else if (hovered === video) hovered = null;
-      pick();
-    },
     // Sound on: this tile restarts from the beginning with sound, every other tile goes quiet.
+    // Sound off: it keeps playing silently; it stays the chosen one until it leaves the screen.
     sound(video, on) {
       if (on) {
+        if (video.dataset.clip) track("clip_viewed", { clip: video.dataset.clip, source: "library_sound" });
         seen.forEach((_, other) => { if (other !== video) other.muted = true; });
-        loud = video;
         video.currentTime = 0;
         video.muted = false;
       } else {
         video.muted = true;
-        if (loud === video) loud = null;
       }
+      chosen = video;
       pick();
     },
     refresh: () => pick(),
@@ -358,11 +366,10 @@ function ClipCard({ clip }) {
     <article className="clip">
       <div
         className={"clip-media" + (loaded ? "" : " skeleton")}
-        onPointerEnter={(event) => { if (event.pointerType === "mouse" && videoRef.current) playback.hover(videoRef.current, true); }}
-        onPointerLeave={(event) => { if (event.pointerType === "mouse" && videoRef.current) playback.hover(videoRef.current, false); }}
       >
         <video
           ref={videoRef}
+          data-clip={clip.path}
           // #t=0.001 makes iOS Safari draw the first frame of a paused video.
           src={near ? clip.url + "#t=0.001" : undefined}
           playsInline

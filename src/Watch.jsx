@@ -20,7 +20,7 @@ export function Watch({ path }) {
   const url = supabase ? supabase.storage.from("public-media").getPublicUrl(path).data.publicUrl : "";
 
   useEffect(() => {
-    track("clip_watch_opened");
+    track("clip_viewed", { clip: path, source: "watch" });
     if (!supabase) return;
     supabase.rpc("clip_by_path", { clip_path: path }).then(({ data, error }) => {
       if (error) console.warn("clip_by_path failed (was supabase/watch.sql run?):", error.message);

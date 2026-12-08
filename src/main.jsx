@@ -7,11 +7,12 @@ import { Library } from "./Library.jsx";
 import { Watch } from "./Watch.jsx";
 import { watchPathFromUrl } from "./share.jsx";
 import "./index.css";
-import { initAnalytics } from "./analytics.js";
+import { initAnalytics, track } from "./analytics.js";
 
 initAnalytics();
 
 const watchPath = watchPathFromUrl();
+track("site_visited", { page: watchPath ? "watch" : "library" });
 
 createRoot(document.getElementById("root")).render(
   <StrictMode>

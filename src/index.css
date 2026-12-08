@@ -1547,6 +1547,8 @@ button, input { font: inherit; color: inherit; }
   -webkit-backdrop-filter: blur(14px);
 }
 .lib-top-row { display: flex; align-items: center; justify-content: space-between; height: 40px; padding: 0 4px; }
+.lib-top-actions { display: flex; align-items: center; gap: 6px; }
+.lib-top-actions .telegram { margin-right: 0; }
 .lib-brand { display: inline-flex; align-items: center; gap: 9px; color: var(--lib-text); text-decoration: none; }
 .lib-brand img { border-radius: 7px; display: block; }
 .lib-brand span { font-size: 16px; font-weight: 600; letter-spacing: -0.02em; }

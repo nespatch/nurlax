@@ -6,6 +6,8 @@ import { track } from "./analytics.js";
 export const SITE_URL = "https://nurlax.pages.dev";
 
 // Watch page on this site (for links inside the app).
+export const TELEGRAM_URL = "https://t.me/+TLvXD9rJTKNkNDJi";
+
 export function watchHref(path) {
   return "/?v=" + encodeURIComponent(path);
 }
@@ -51,7 +53,7 @@ export function ShareButton({ path, title, label = false }) {
     if (navigator.share && matchMedia("(pointer: coarse)").matches) {
       try {
         await navigator.share({ title, url });
-        track("clip_shared", { via: "system" });
+        track("clip_shared", { clip: path, via: "system" });
       } catch { /* closed */ }
       return;
     }
@@ -60,7 +62,7 @@ export function ShareButton({ path, title, label = false }) {
     } catch {
       window.prompt("Copy the link", url);
     }
-    track("clip_shared", { via: "copy" });
+    track("clip_shared", { clip: path, via: "copy" });
     setCopied(true);
     clearTimeout(timer.current);
     timer.current = setTimeout(() => setCopied(false), 1600);
@@ -79,7 +81,7 @@ export function ShareButton({ path, title, label = false }) {
 export function DownloadButton({ path, title, label = false }) {
   const href = supabase ? supabase.storage.from("public-media").getPublicUrl(path, { download: fileName(title) }).data.publicUrl : "";
   return (
-    <a className={label ? "pill" : "icon-btn"} href={href} download={fileName(title)} aria-label="Download" title="Download" onClick={() => track("clip_downloaded")}>
+    <a className={label ? "pill" : "icon-btn"} href={href} download={fileName(title)} aria-label="Download" title="Download" onClick={() => track("clip_downloaded", { clip: path })}>
       <DownloadIcon />
       {label && <span>Download</span>}
     </a>
