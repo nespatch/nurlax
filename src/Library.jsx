@@ -232,56 +232,144 @@ function SkeletonCard() {
   );
 }
 
-// One tile: plays silently while on screen; the corner button turns its sound on and off.
+// Only one tile plays at a time, so phones never decode a dozen videos at once.
+// Who plays: the tile with sound on, else the one under the mouse, else the most visible one (top-left on a tie).
+// Tiles far off screen drop their video entirely, which frees the decoder and its memory.
+const playback = (() => {
+  const seen = new Map(); // video -> how much of it is on screen, 0..1
+  const nearCallbacks = new Map(); // video -> setNear
+  let active = null;
+  let loud = null;
+  let hovered = null;
+  let visible = null;
+  let near = null;
+
+  function observers() {
+    if (visible) return;
+    visible = new IntersectionObserver((entries) => {
+      entries.forEach((entry) => {
+        if (seen.has(entry.target)) seen.set(entry.target, entry.isIntersecting ? entry.intersectionRatio : 0);
+      });
+      pick();
+    }, { threshold: [0, 0.25, 0.5, 0.75, 1] });
+    near = new IntersectionObserver((entries) => {
+      entries.forEach((entry) => nearCallbacks.get(entry.target)?.(entry.isIntersecting));
+    }, { rootMargin: "300px 0px" });
+  }
+
+  function mostVisible() {
+    const candidates = [];
+    seen.forEach((ratio, video) => {
+      if (ratio >= 0.5) candidates.push({ video, ratio: Math.round(ratio * 10), rect: video.getBoundingClientRect() });
+    });
+    candidates.sort((a, b) => b.ratio - a.ratio || a.rect.top - b.rect.top || a.rect.left - b.rect.left);
+    return candidates[0]?.video || null;
+  }
+
+  function pick() {
+    if (loud && !(seen.get(loud) > 0)) {
+      // The loud tile scrolled away: silence it and let another one take over.
+      loud.muted = true;
+      loud = null;
+    }
+    const next = loud || (hovered && seen.get(hovered) > 0 ? hovered : null) || mostVisible();
+    if (next !== active) {
+      active?.pause();
+      active = next;
+    }
+    if (active && active.paused) active.play().catch(() => {});
+  }
+
+  return {
+    register(video, setNear) {
+      observers();
+      seen.set(video, 0);
+      nearCallbacks.set(video, setNear);
+      visible.observe(video);
+      near.observe(video);
+      return () => {
+        visible.unobserve(video);
+        near.unobserve(video);
+        seen.delete(video);
+        nearCallbacks.delete(video);
+        if (active === video) active = null;
+        if (loud === video) loud = null;
+        if (hovered === video) hovered = null;
+        pick();
+      };
+    },
+    hover(video, on) {
+      if (on) hovered = video;
+      else if (hovered === video) hovered = null;
+      pick();
+    },
+    // Sound on: this tile restarts from the beginning with sound, every other tile goes quiet.
+    sound(video, on) {
+      if (on) {
+        seen.forEach((_, other) => { if (other !== video) other.muted = true; });
+        loud = video;
+        video.currentTime = 0;
+        video.muted = false;
+      } else {
+        video.muted = true;
+        if (loud === video) loud = null;
+      }
+      pick();
+    },
+    refresh: () => pick(),
+  };
+})();
+
+// One tile: shows its first frame, plays silently when it is the chosen one; the corner button turns its sound on and off.
 function ClipCard({ clip }) {
   const [loaded, setLoaded] = useState(false);
   const [loud, setLoud] = useState(false);
+  const [near, setNear] = useState(false);
   const videoRef = useRef(null);
 
   useEffect(() => {
     const video = videoRef.current;
     if (!video) return undefined;
-    const observer = new IntersectionObserver(([entry]) => {
-      if (entry.isIntersecting) video.play().catch(() => {});
-      else video.pause();
-    }, { threshold: 0.5 });
-    observer.observe(video);
     const quiet = () => setLoud(!video.muted);
     video.addEventListener("volumechange", quiet);
+    const stop = playback.register(video, setNear);
     return () => {
-      observer.disconnect();
+      stop();
       video.removeEventListener("volumechange", quiet);
     };
   }, []);
 
+  // Far off screen: React has removed src; load() makes the browser let go of the old video.
+  useEffect(() => {
+    if (near) return;
+    const video = videoRef.current;
+    if (video && video.networkState !== HTMLMediaElement.NETWORK_EMPTY) video.load();
+    setLoaded(false);
+  }, [near]);
+
   function toggleSound() {
     const video = videoRef.current;
-    if (!video) return;
-    if (video.muted) {
-      // Only one clip plays with sound at a time: silence every other tile.
-      document.querySelectorAll(".clip-media video").forEach((other) => {
-        if (other !== video) other.muted = true;
-      });
-      video.muted = false;
-      if (video.paused) video.play().catch(() => {});
-    } else {
-      video.muted = true;
-    }
+    if (video) playback.sound(video, video.muted);
   }
 
   const nickname = clip.author?.nickname || "";
 
   return (
     <article className="clip">
-      <div className={"clip-media" + (loaded ? "" : " skeleton")}>
+      <div
+        className={"clip-media" + (loaded ? "" : " skeleton")}
+        onPointerEnter={(event) => { if (event.pointerType === "mouse" && videoRef.current) playback.hover(videoRef.current, true); }}
+        onPointerLeave={(event) => { if (event.pointerType === "mouse" && videoRef.current) playback.hover(videoRef.current, false); }}
+      >
         <video
           ref={videoRef}
-          src={clip.url}
+          // #t=0.001 makes iOS Safari draw the first frame of a paused video.
+          src={near ? clip.url + "#t=0.001" : undefined}
           playsInline
           muted
           loop
           preload="metadata"
-          onLoadedData={() => setLoaded(true)}
+          onLoadedData={() => { setLoaded(true); playback.refresh(); }}
           onClick={toggleSound}
         />
         <button type="button" className={"clip-sound" + (loud ? " on" : "")} onClick={toggleSound} aria-label={loud ? "Mute" : "Unmute"}>
