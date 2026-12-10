@@ -1861,8 +1861,7 @@ export default function App() {
     <div className="app">
       <header className="top">
         <div className="brand">
-          <img className="brand-mark" src="/icon.png" alt="" width="24" height="24" />
-          <span className="brand-name">nurlax</span>
+          <img className="brand-mark" src="/logo.png" alt="nurlax" width="73" height="20" />
           <span className="brand-sep">/</span>
           <span className="brand-project">Untitled</span>
         </div>

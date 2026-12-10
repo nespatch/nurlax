@@ -68,7 +68,7 @@ export function Watch({ path }) {
             </div>
           )}
         </div>
-        <a className="watch-more" href="/">← More moments</a>
+        <a className="watch-more" href="/">More moments</a>
       </main>
       {signIn !== null && <SignInSheet message={signIn} onClose={() => setSignIn(null)} />}
     </div>

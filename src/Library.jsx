@@ -19,17 +19,24 @@ function clipFrom(path, title, author = null, userId = null) {
   return { path, url: data.publicUrl, name: title, author, userId };
 }
 
-// Sticky header: logo left, account right, and (on the library) the full-width search under them.
-export function TopBar({ account, onSignIn, onNickname, children }) {
+// Sticky header, one strict row: logo · search · upload · telegram · account.
+// On phones the search drops to its own full-width row under the others.
+export function TopBar({ account, onSignIn, onNickname, onUpload, children }) {
   return (
     <header className="lib-top">
       <div className="lib-inner">
         <div className="lib-top-row">
           <a className="lib-brand" href="/">
-            <img src="/icon.png" alt="" width="26" height="26" />
-            <span>nurlax</span>
+            <img src="/logo.png" alt="nurlax" width="80" height="22" />
           </a>
+          {children}
           <div className="lib-top-actions">
+            {onUpload && (
+              <button className="lib-top-upload" type="button" onClick={onUpload}>
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V6" /><path d="m6.5 11.5 5.5-5.5 5.5 5.5" /></svg>
+                Upload
+              </button>
+            )}
             <a className="telegram" href={TELEGRAM_URL} target="_blank" rel="noreferrer" aria-label="Telegram community" title="Telegram community" onClick={() => track("telegram_clicked")}>
               <svg viewBox="0 0 24 24" aria-hidden="true">
                 <circle cx="12" cy="12" r="9" fill="#fff" />
@@ -39,7 +46,6 @@ export function TopBar({ account, onSignIn, onNickname, children }) {
             <AccountMenu supabase={supabase} account={account} onNickname={onNickname} onSignIn={onSignIn} />
           </div>
         </div>
-        {children}
       </div>
     </header>
   );
@@ -201,6 +207,7 @@ export function Library() {
       <TopBar
         account={account}
         onSignIn={() => setSignIn("")}
+        onUpload={startUpload}
         onNickname={(userId, nickname) => setClips((current) => current.map((clip) => (
           clip.userId === userId ? { ...clip, author: { ...(clip.author || {}), nickname } } : clip
         )))}
@@ -209,6 +216,10 @@ export function Library() {
       </TopBar>
 
       <main className="lib-inner lib-main">
+        <div className="lib-head">
+          <h2>{searching ? "Results for “" + query.trim() + "”" : "Latest moments"}</h2>
+          {!showSkeleton && !loading && clips.length > 0 && <span>{clips.length} {clips.length === 1 ? "clip" : "clips"}</span>}
+        </div>
         <div className={"lib-grid" + (loading && clips.length > 0 ? " refreshing" : "")} aria-busy={loading}>
           {showSkeleton && Array.from({ length: SKELETONS }, (_, index) => <SkeletonCard key={index} />)}
           {!showSkeleton && !loading && clips.length === 0 && (
