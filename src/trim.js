@@ -1,36 +1,32 @@
-import { ALL_FORMATS, BlobSource, BufferTarget, Conversion, Input, Mp4OutputFormat, Output } from "mediabunny";
+import { ALL_FORMATS, BlobSource, BufferTarget, Conversion, Input, Mp4OutputFormat, Output, Quality } from "mediabunny";
 
-export const WATERMARK = "nurlax.pages.dev";
+// Close to HandBrake's "Fast 1080p30" preset, but with a target bitrate instead of RF 22:
+//   browser encoders at a constant quantizer made files several times larger than x264.
+//   H.264 VBR ~2.5 Mbps at 1080p (scaled by pixel count, at least 0.8 Mbps),
+//   fits inside 1920×1080 without upscaling (portrait: 1080×1920), peak 30 fps, AAC stereo 160 kbps.
+const MAX_LONG = 1920;
+const MAX_SHORT = 1080;
+const MAX_FPS = 30;
+const BITRATE_1080P = 2_500_000;
+const MIN_BITRATE = 800_000;
+const AUDIO_QUALITY = new Quality({ bitrate: 160_000 });
 
-// Draws each frame onto a canvas and puts the site address in the bottom-right corner.
-// The canvas is reused: Mediabunny copies it into a new frame right after process() returns.
-function watermarker() {
-  let canvas = null;
-  let ctx = null;
-  return (sample) => {
-    const width = sample.displayWidth - (sample.displayWidth % 2); // encoders want even sizes
-    const height = sample.displayHeight - (sample.displayHeight % 2);
-    if (!canvas || canvas.width !== width || canvas.height !== height) {
-      canvas = typeof OffscreenCanvas !== "undefined" ? new OffscreenCanvas(width, height) : Object.assign(document.createElement("canvas"), { width, height });
-      ctx = canvas.getContext("2d");
-    }
-    sample.draw(ctx, 0, 0, width, height); // applies the video's rotation
+// Bitrate for the output size: 2.5 Mbps for 1920×1080, proportionally less for smaller videos.
+function videoQuality(width, height) {
+  const pixels = width && height ? width * height : 1920 * 1080;
+  const bitrate = Math.max(MIN_BITRATE, Math.round((BITRATE_1080P * pixels) / (1920 * 1080) / 1000) * 1000);
+  return new Quality({ bitrate, bitrateMode: "variable" });
+}
 
-    const short = Math.min(width, height);
-    const size = Math.max(12, Math.round(short * 0.042));
-    const margin = Math.round(size * 0.9);
-    ctx.save();
-    ctx.font = "600 " + size + "px Inter, 'Helvetica Neue', Arial, sans-serif";
-    ctx.textAlign = "right";
-    ctx.textBaseline = "alphabetic";
-    ctx.shadowColor = "rgba(0, 0, 0, 0.6)";
-    ctx.shadowBlur = Math.max(2, size * 0.25);
-    ctx.shadowOffsetY = Math.max(1, size * 0.06);
-    ctx.fillStyle = "rgba(255, 255, 255, 0.78)";
-    ctx.fillText(WATERMARK, width - margin, height - margin);
-    ctx.restore();
-    return canvas;
-  };
+const even = (value) => Math.max(2, Math.round(value / 2) * 2);
+
+// Output size: the source size, scaled down (never up) to fit the box in its own orientation.
+function fitSize(width, height) {
+  if (!width || !height) return null;
+  const long = Math.max(width, height);
+  const short = Math.min(width, height);
+  const scale = Math.min(1, MAX_LONG / long, MAX_SHORT / short);
+  return { width: even(width * scale), height: even(height * scale) };
 }
 
 export async function trimVideo(file, start, end) {
@@ -40,21 +36,27 @@ export async function trimVideo(file, start, end) {
     target: new BufferTarget(),
   });
   const track = await input.getPrimaryVideoTrack();
-  const even = (value) => value - (value % 2);
-  const fullW = track ? await track.getDisplayWidth() : 0; // after rotation, the way the video is shown
-  const fullH = track ? await track.getDisplayHeight() : 0;
+  const size = track ? fitSize(await track.getDisplayWidth(), await track.getDisplayHeight()) : null;
+  let fps = null;
+  if (track) {
+    const stats = await track.computePacketStats(100).catch(() => null);
+    if (stats && stats.averagePacketRate > MAX_FPS + 0.5) fps = MAX_FPS; // peak framerate: lower rates stay as they are
+  }
   const conversion = await Conversion.init({
     input,
     output,
     tracks: "all",
     video: {
+      codec: "avc",
+      quality: videoQuality(size?.width, size?.height),
       forceTranscode: true,
-      process: watermarker(),
-      ...(track ? { processedWidth: even(fullW), processedHeight: even(fullH) } : {}),
+      ...(size ? { width: size.width, height: size.height, fit: "contain" } : {}),
+      ...(fps ? { frameRate: fps } : {}),
     },
-    audio: { codec: "aac", forceTranscode: true },
+    audio: { codec: "aac", quality: AUDIO_QUALITY, numberOfChannels: 2, forceTranscode: true },
     trim: { start, end },
   });
+  if (!conversion.isValid) throw new Error("This video cannot be converted in this browser.");
   await conversion.execute();
   const buffer = output.target.buffer;
   if (!buffer) throw new Error("The clip is empty.");

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { supabase } from "./supabase.js";
+import { mediaUrl } from "./media.js";
 import { track } from "./analytics.js";
 
 // Public address of the site: shared links always point here, even when shared from localhost or a preview build.
@@ -77,11 +77,11 @@ export function ShareButton({ path, title, label = false }) {
   );
 }
 
-// Download: Supabase serves the file as an attachment when the public URL asks for it.
-export function DownloadButton({ path, title, label = false }) {
-  const href = supabase ? supabase.storage.from("public-media").getPublicUrl(path, { download: fileName(title) }).data.publicUrl : "";
+// Download: the Worker serves the file as an attachment when the URL asks for it (?download=).
+export function DownloadButton({ path, title, label = false, className = "" }) {
+  const href = mediaUrl(path, { download: fileName(title) });
   return (
-    <a className={label ? "pill" : "icon-btn"} href={href} download={fileName(title)} aria-label="Download" title="Download" onClick={() => track("clip_downloaded", { clip: path })}>
+    <a className={className || (label ? "pill" : "icon-btn")} href={href} download={fileName(title)} aria-label="Download" title="Download" onClick={() => track("clip_downloaded", { clip: path })}>
       <DownloadIcon />
       {label && <span>Download</span>}
     </a>

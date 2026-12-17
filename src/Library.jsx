@@ -3,20 +3,57 @@ import "@fontsource/inter/400.css";
 import "@fontsource/inter/500.css";
 import "@fontsource/inter/600.css";
 import { supabase } from "./supabase.js";
-import { track } from "./analytics.js";
 import { trimVideo } from "./trim.js";
+import { mediaUrl, removeMedia, uploadMedia } from "./media.js";
+import { track } from "./analytics.js";
 import { AccountMenu, nicknameOf } from "./AccountMenu.jsx";
 import { MAX_CLIP_SECONDS, TrimSheet, measureVideo } from "./TrimSheet.jsx";
-import { extractAudio, ingestClip, searchApiEnabled, searchClips } from "./searchApi.js";
+import { /* extractAudio, */ ingestClip, searchApiEnabled /* , searchClips */ } from "./searchApi.js";
 import { useAccount } from "./useAccount.js";
 import { SignInSheet } from "./SignInSheet.jsx";
-import { DownloadButton, ShareButton, TELEGRAM_URL, watchHref } from "./share.jsx";
+import { DownloadButton, /* ShareButton, */ TELEGRAM_URL } from "./share.jsx";
 
 const SKELETONS = 12;
 
-function clipFrom(path, title, author = null, userId = null) {
-  const { data } = supabase.storage.from("public-media").getPublicUrl(path);
-  return { path, url: data.publicUrl, name: title, author, userId };
+function clipFrom(path, title, author = null, userId = null, tags = []) {
+  return { path, url: mediaUrl(path), name: title, author, userId, tags: tags || [] };
+}
+
+const PAGE = 48;
+
+// Keywords: letters/digits only, so they are safe inside the PostgREST filter. "#bmw" = hashtag only.
+function wordsOf(query) {
+  const term = query.trim().replace(/[%_]/g, "");
+  return [...new Set((term.toLowerCase().match(/#?[\p{L}\p{N}_-]+/gu) || []))].slice(0, 5);
+}
+
+// One page of clips, newest first, with the total count (first page only) and authors filled in.
+async function fetchClips(words, from) {
+  let request = supabase
+    .from("videos")
+    .select("title, path, user_id, tags", from === 0 ? { count: "exact" } : undefined)
+    .order("created_at", { ascending: false })
+    .order("path", { ascending: true }) // tie-break: bulk uploads share timestamps, pages must not overlap
+    .range(from, from + PAGE - 1);
+  // Every word must match: "#word" → a hashtag starting with it; "word" → such a hashtag or a title containing it.
+  // tags_text = " tag1 tag2" (supabase/tags_search.sql), so "% word%" is the start of any hashtag.
+  for (const word of words) {
+    const tag = word.replace(/^#/, "");
+    if (!tag) continue;
+    request = word.startsWith("#")
+      ? request.ilike("tags_text", "% " + tag + "%")
+      : request.or('tags_text.ilike."* ' + tag + '*",title.ilike.*' + tag + "*");
+  }
+  const { data, count, error } = await request;
+  if (error) throw error;
+  const ids = [...new Set((data || []).map((item) => item.user_id).filter(Boolean))];
+  const authors = {};
+  if (ids.length) {
+    const { data: people } = await supabase.from("profiles").select("id, nickname, avatar_url").in("id", ids);
+    (people || []).forEach((person) => { authors[person.id] = { nickname: person.nickname, avatar: person.avatar_url }; });
+  }
+  const clips = (data || []).map((item) => clipFrom(item.path, item.title, authors[item.user_id] || null, item.user_id, item.tags));
+  return { clips, count: count ?? null, more: (data || []).length === PAGE };
 }
 
 // Sticky header, one strict row: logo · search · upload · telegram · account.
@@ -81,6 +118,11 @@ export function Library() {
   const [query, setQuery] = useState(() => new URLSearchParams(window.location.search).get("q") || "");
   const [clips, setClips] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [total, setTotal] = useState(null);
+  const [more, setMore] = useState(false);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const listRef = useRef({ words: [], id: 0, busy: false }); // the list being shown, for loading its next pages
+  const endRef = useRef(null);
   const [draft, setDraft] = useState(null);
   const [signIn, setSignIn] = useState(null);
   const searchRef = useRef(null);
@@ -96,42 +138,30 @@ export function Library() {
     }
     let cancel = false;
     const term = query.trim().replace(/[%_]/g, "");
+    const words = wordsOf(query);
     const aborter = new AbortController();
     let logTimer = 0;
     setLoading(true);
-    const titleSearch = async () => {
-      let request = supabase.from("videos").select("title, path, user_id").order("created_at", { ascending: false }).limit(120);
-      if (term) request = request.ilike("title", "%" + term + "%");
-      const { data } = await request;
-      return data;
-    };
     const handle = setTimeout(async () => {
-      let data;
-      let mode = "title";
-      if (term && searchApiEnabled) {
-        try {
-          data = await searchClips(term, aborter.signal);
-          mode = "semantic";
-        } catch (err) {
-          if (cancel) return;
-          console.warn("Semantic search failed, falling back to titles:", err);
-          data = await titleSearch();
-        }
-      } else {
-        data = await titleSearch();
+      const mode = "keywords";
+      // Semantic search (embeddings in the Worker) is switched off for now: hashtags and keywords only.
+      // if (term && searchApiEnabled) data = await searchClips(term, aborter.signal);
+      const id = listRef.current.id + 1;
+      listRef.current = { words, id, busy: false };
+      let page;
+      try {
+        page = await fetchClips(words, 0);
+      } catch (err) {
+        console.warn("Loading clips failed:", err);
+        page = { clips: [], count: 0, more: false };
       }
       if (cancel) return;
-      const ids = [...new Set((data || []).map((item) => item.user_id).filter(Boolean))];
-      const authors = {};
-      if (ids.length) {
-        const { data: people } = await supabase.from("profiles").select("id, nickname, avatar_url").in("id", ids);
-        (people || []).forEach((person) => { authors[person.id] = { nickname: person.nickname, avatar: person.avatar_url }; });
-      }
-      if (cancel) return;
-      setClips((data || []).map((item) => clipFrom(item.path, item.title, authors[item.user_id] || null, item.user_id)));
+      setClips(page.clips);
+      setTotal(page.count);
+      setMore(page.more);
       setLoading(false);
       // Logged once the person stops typing for a moment, so "c", "ca", "cat" count as one search.
-      if (term) logTimer = setTimeout(() => track("search_performed", { query: term, results: (data || []).length, mode }), 1200);
+      if (term) logTimer = setTimeout(() => track("search_performed", { query: term, results: page.count ?? page.clips.length, mode }), 1200);
     }, term ? 350 : 0);
     return () => {
       cancel = true;
@@ -140,6 +170,38 @@ export function Library() {
       clearTimeout(logTimer);
     };
   }, [ready, account, query]);
+
+  // Next page when the end of the grid comes near.
+  async function loadMore() {
+    const list = listRef.current;
+    if (list.busy || !more || loading) return;
+    list.busy = true;
+    setLoadingMore(true);
+    try {
+      const page = await fetchClips(list.words, clips.length);
+      if (listRef.current.id !== list.id) return; // the search changed meanwhile
+      setClips((current) => {
+        const seen = new Set(current.map((clip) => clip.path));
+        return [...current, ...page.clips.filter((clip) => !seen.has(clip.path))];
+      });
+      setMore(page.more);
+    } catch (err) {
+      console.warn("Loading more clips failed:", err);
+    } finally {
+      list.busy = false;
+      if (listRef.current.id === list.id) setLoadingMore(false);
+    }
+  }
+
+  useEffect(() => {
+    const end = endRef.current;
+    if (!end || !more) return undefined;
+    const observer = new IntersectionObserver((entries) => {
+      if (entries.some((entry) => entry.isIntersecting)) loadMore();
+    }, { rootMargin: "800px 0px" });
+    observer.observe(end);
+    return () => observer.disconnect();
+  });
 
   // "/" jumps to the search field.
   useEffect(() => {
@@ -179,15 +241,16 @@ export function Library() {
     const clip = await trimVideo(file, start, Math.min(end, start + MAX_CLIP_SECONDS));
     const safe = name.replace(/[^\w\-]+/g, " ").trim().slice(0, 60) || "clip";
     const path = account.id + "/" + Date.now() + "-" + safe + ".mp4";
-    const { error } = await supabase.storage.from("public-media").upload(path, clip, { contentType: "video/mp4", upsert: false });
-    if (error) throw new Error(error.message);
+    await uploadMedia(path, clip);
     if (searchApiEnabled) {
       // The Worker transcribes, embeds and inserts the row.
-      const audio = await extractAudio(clip);
+      // Transcription of uploads is switched off for now (see worker /ingest).
+      // const audio = await extractAudio(clip);
+      const audio = null;
       try {
         await ingestClip({ path, title: name, tags: hashtags, audio });
       } catch (err) {
-        await supabase.storage.from("public-media").remove([path]);
+        await removeMedia(path).catch(() => {});
         throw err;
       }
     } else {
@@ -195,11 +258,20 @@ export function Library() {
       if (rowError) throw new Error(rowError.message);
     }
     track("clip_uploaded", { clip: path, seconds: Math.round((Math.min(end, start + MAX_CLIP_SECONDS) - start) * 10) / 10, tags: String(hashtags || "").split(/[\s,]+/).filter(Boolean).length });
-    setClips((current) => [clipFrom(path, name, { nickname: nicknameOf(account) }, account.id), ...current.filter((item) => item.path !== path)]);
+    const tagList = [...new Set(String(hashtags || "").split(/[\s,]+/).map((tag) => tag.replace(/^#+/, "").toLowerCase()).filter(Boolean))];
+    setTotal((count) => (count == null ? count : count + 1));
+    setClips((current) => [clipFrom(path, name, { nickname: nicknameOf(account) }, account.id, tagList), ...current.filter((item) => item.path !== path)]);
     closeDraft();
   }
 
   const searching = query.trim().length > 0;
+  const shown = total ?? clips.length;
+  // A lone hashtag ("#bmw") gets a hashtag page header.
+  const tagPage = /^#[\p{L}\p{N}_-]+$/u.test(query.trim()) ? query.trim().slice(1).toLowerCase() : "";
+  function openTag(tag) {
+    setQuery("#" + tag);
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  }
   const showSkeleton = !ready || (loading && clips.length === 0);
 
   return (
@@ -216,17 +288,29 @@ export function Library() {
       </TopBar>
 
       <main className="lib-inner lib-main">
-        <div className="lib-head">
-          <h2>{searching ? "Results for “" + query.trim() + "”" : "Latest moments"}</h2>
-          {!showSkeleton && !loading && clips.length > 0 && <span>{clips.length} {clips.length === 1 ? "clip" : "clips"}</span>}
-        </div>
+        {tagPage ? (
+          <div className="tag-head">
+            <span className="tag-head-mark" aria-hidden="true">#</span>
+            <div className="tag-head-text">
+              <h2>#{tagPage}</h2>
+              <span>{loading ? "…" : shown + " " + (shown === 1 ? "clip" : "clips")}</span>
+            </div>
+          </div>
+        ) : searching && (
+          <div className="lib-head">
+            <h2>{"Results for “" + query.trim() + "”"}</h2>
+            {!showSkeleton && !loading && clips.length > 0 && <span>{shown} {shown === 1 ? "clip" : "clips"}</span>}
+          </div>
+        )}
         <div className={"lib-grid" + (loading && clips.length > 0 ? " refreshing" : "")} aria-busy={loading}>
           {showSkeleton && Array.from({ length: SKELETONS }, (_, index) => <SkeletonCard key={index} />)}
           {!showSkeleton && !loading && clips.length === 0 && (
             <p className="lib-none">{searching ? "Nothing matches “" + query.trim() + "”." : "No clips yet. Be the first to upload one."}</p>
           )}
-          {!showSkeleton && clips.map((clip) => <ClipCard key={clip.path} clip={clip} />)}
+          {!showSkeleton && clips.map((clip) => <ClipCard key={clip.path} clip={clip} onTag={openTag} />)}
+          {!showSkeleton && loadingMore && Array.from({ length: 4 }, (_, index) => <SkeletonCard key={"more" + index} />)}
         </div>
+        {more && !loading && <div ref={endRef} className="lib-end" aria-hidden="true" />}
       </main>
 
       <input ref={pickRef} type="file" accept="video/*" hidden onChange={onPick} />
@@ -247,12 +331,9 @@ function SkeletonCard() {
   return (
     <div className="clip" aria-hidden="true">
       <div className="clip-media skeleton" />
-      <div className="clip-meta">
-        <div className="clip-text">
-          <span className="skeleton-line" style={{ width: "72%" }} />
-          <span className="skeleton-line short" style={{ width: "40%" }} />
-        </div>
-      </div>
+      <p className="clip-caption">
+        <span className="skeleton-line" style={{ width: "54%" }} />
+      </p>
     </div>
   );
 }
@@ -340,7 +421,7 @@ const playback = (() => {
 })();
 
 // One tile: shows its first frame, plays silently when it is the chosen one; the corner button turns its sound on and off.
-function ClipCard({ clip }) {
+function ClipCard({ clip, onTag }) {
   const [loaded, setLoaded] = useState(false);
   const [loud, setLoud] = useState(false);
   const [near, setNear] = useState(false);
@@ -371,7 +452,7 @@ function ClipCard({ clip }) {
     if (video) playback.sound(video, video.muted);
   }
 
-  const nickname = clip.author?.nickname || "";
+  // const nickname = clip.author?.nickname || "";
 
   return (
     <article className="clip">
@@ -397,16 +478,23 @@ function ClipCard({ clip }) {
           </svg>
         </button>
       </div>
-      <div className="clip-meta">
-        <div className="clip-text">
-          <a className="clip-title" href={watchHref(clip.path)} title={clip.name}>{clip.name}</a>
-          {nickname && <span className="clip-author">{nickname}</span>}
-        </div>
-        <div className="clip-actions">
-          <DownloadButton path={clip.path} title={clip.name} />
-          <ShareButton path={clip.path} title={clip.name} />
-        </div>
+      <div className="clip-foot">
+        <p className="clip-caption" title={clip.name}>
+          {clip.name && <span className="clip-title">{clip.name}</span>}
+          {(clip.tags || []).map((tag) => (
+            <button key={tag} type="button" className="clip-tag" onClick={() => onTag?.(tag)}>#{tag}</button>
+          ))}
+        </p>
+        <DownloadButton path={clip.path} title={clip.name} className="clip-download" />
       </div>
+      {/* Author nicknames are hidden for now. */}
+      {/* <div className="clip-meta">
+        <span className="clip-author">
+          <span>{nickname}</span>
+        </span>
+      </div> */}
+      {/* Share links open the watch page, which is switched off for now. */}
+      {/* <ShareButton path={clip.path} title={clip.name} /> */}
     </article>
   );
 }

@@ -3,6 +3,7 @@ import "@fontsource/inter/400.css";
 import "@fontsource/inter/500.css";
 import "@fontsource/inter/600.css";
 import { supabase } from "./supabase.js";
+import { mediaUrl } from "./media.js";
 import { track } from "./analytics.js";
 import { SearchBox, TopBar } from "./Library.jsx";
 import { Player } from "./Player.jsx";
@@ -17,7 +18,7 @@ export function Watch({ path }) {
   const [missing, setMissing] = useState(false);
   const [signIn, setSignIn] = useState(null);
   const [query, setQuery] = useState("");
-  const url = supabase ? supabase.storage.from("public-media").getPublicUrl(path).data.publicUrl : "";
+  const url = mediaUrl(path);
 
   useEffect(() => {
     track("clip_viewed", { clip: path, source: "watch" });

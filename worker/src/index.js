@@ -1,6 +1,6 @@
 // nurlax search API on Cloudflare Workers AI: the browser never downloads a model.
 // Deployed by hand in the Cloudflare dashboard (Edit code → paste → Deploy). Settings there:
-//   Bindings: Workers AI named AI.
+//   Bindings: Workers AI named AI; R2 bucket named MEDIA (the clips).
 //   Text: SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY, ALLOWED_ORIGINS (comma separated), MIN_SCORE (0.45).
 //   Secrets: SUPABASE_SECRET_KEY, ADMIN_TOKEN (optional, only for /backfill).
 //
@@ -9,10 +9,16 @@
 //                  inserts the row into public.videos. Auth: the user's Supabase access token.
 // GET  /search?q=… → embeds the query and calls public.match_videos (user's token, or as a visitor without one).
 // POST /backfill → embeds title+tags for rows that have no meta_emb yet. Auth: Bearer ADMIN_TOKEN.
+// GET    /media/<path>[?download=<file name>] → the clip from R2, open to everyone, with Range (seeking).
+// PUT    /media/<path> → uploads a clip (body = the mp4). Auth: the user's token; path must start with <user id>/.
+// DELETE /media/<path> → removes the user's own clip.
+// Bulk import (scripts/bulk-upload.mjs): PUT /media and POST /ingest also accept Bearer ADMIN_TOKEN
+// plus the header X-User-Id: the clip is stored and listed as that user's.
 
 const WHISPER = "@cf/openai/whisper-large-v3-turbo";
 const EMBED = "@cf/baai/bge-m3";
 const MAX_AUDIO = 2 * 1024 * 1024;
+const MAX_CLIP = 90 * 1024 * 1024; // Workers accept request bodies up to 100 MB on Free/Pro.
 
 export default {
   async fetch(request, env) {
@@ -20,10 +26,12 @@ export default {
     if (request.method === "OPTIONS") return new Response(null, { status: 204, headers: cors });
     try {
       const { pathname } = new URL(request.url);
+      if (pathname.startsWith("/media/")) return await media(request, env, pathname.slice(7), cors);
       let result;
-      if (pathname === "/search" && request.method === "GET") result = await search(request, env);
-      else if (pathname === "/ingest" && request.method === "POST") result = await ingest(request, env);
-      else if (pathname === "/backfill" && request.method === "POST") result = await backfill(request, env);
+      // Embeddings are switched off for now: search goes by hashtags/keywords straight to Supabase.
+      // if (pathname === "/search" && request.method === "GET") result = await search(request, env);
+      // else if (pathname === "/backfill" && request.method === "POST") result = await backfill(request, env);
+      if (pathname === "/ingest" && request.method === "POST") result = await ingest(request, env);
       else throw new HttpError(404, "Not found");
       return json(result, 200, cors);
     } catch (err) {
@@ -53,29 +61,31 @@ async function search(request, env) {
 }
 
 async function ingest(request, env) {
-  const token = bearer(request);
-  const user = await userFrom(token, env);
+  const user = await actorFrom(request, env);
   const form = await request.formData();
   const path = String(form.get("path") || "");
   const title = String(form.get("title") || "").trim().slice(0, 120);
   const tags = parseTags(String(form.get("tags") || ""));
   const audio = form.get("audio");
   const audioBase64 = String(form.get("audio_b64") || ""); // preferred: encoded in the browser, saves Worker CPU
-  if (!title) throw new HttpError(400, "Title is required.");
+  // The bulk import (ADMIN_TOKEN) may leave the title empty; people uploading on the site must name the clip.
+  if (!title && !user.admin) throw new HttpError(400, "Title is required.");
   if (!path.startsWith(user.id + "/") || path.includes("..")) throw new HttpError(403, "Wrong clip path.");
 
+  // Transcription of uploads is switched off for now: no transcript, so no transcript_emb either.
   let transcript = null;
-  if (audioBase64) {
-    if (audioBase64.length > MAX_AUDIO * 1.37) throw new HttpError(413, "Audio is too large.");
-    transcript = await transcribe(env, audioBase64);
-  } else if (audio && typeof audio !== "string" && audio.size > 0) {
-    if (audio.size > MAX_AUDIO) throw new HttpError(413, "Audio is too large.");
-    transcript = await transcribe(env, toBase64(await audio.arrayBuffer()));
-  }
+  // if (audioBase64) {
+  //   if (audioBase64.length > MAX_AUDIO * 1.37) throw new HttpError(413, "Audio is too large.");
+  //   transcript = await transcribe(env, audioBase64);
+  // } else if (audio && typeof audio !== "string" && audio.size > 0) {
+  //   if (audio.size > MAX_AUDIO) throw new HttpError(413, "Audio is too large.");
+  //   transcript = await transcribe(env, toBase64(await audio.arrayBuffer()));
+  // }
 
-  const texts = [metaText(title, tags)];
-  if (transcript) texts.push(transcript);
-  const [metaEmb, transcriptEmb] = await embed(env, texts);
+  // Embeddings are switched off for now.
+  // const texts = [metaText(title, tags)];
+  // if (transcript) texts.push(transcript);
+  // const [metaEmb, transcriptEmb] = await embed(env, texts);
 
   const [row] = await rest(env, null, "videos", {
     method: "POST",
@@ -86,8 +96,8 @@ async function ingest(request, env) {
       path,
       tags,
       transcript,
-      meta_emb: toPg(metaEmb),
-      transcript_emb: transcriptEmb ? toPg(transcriptEmb) : null,
+      // meta_emb: toPg(metaEmb),
+      // transcript_emb: transcriptEmb ? toPg(transcriptEmb) : null,
     }),
   });
   return { path: row.path, title: row.title, tags: row.tags, transcript: row.transcript };
@@ -106,6 +116,66 @@ async function backfill(request, env) {
     });
   }
   return { updated: rows.length, remaining: rows.length === 50 };
+}
+
+// --- Media (R2) ---
+
+async function media(request, env, rawKey, cors) {
+  let key;
+  try {
+    key = decodeURIComponent(rawKey);
+  } catch {
+    throw new HttpError(400, "Bad path.");
+  }
+  if (!key || key.includes("..") || key.startsWith("/")) throw new HttpError(400, "Bad path.");
+  const method = request.method;
+  if (method === "GET" || method === "HEAD") return serveMedia(request, env, key);
+  if (method !== "PUT" && method !== "DELETE") throw new HttpError(405, "Method not allowed");
+
+  const user = await actorFrom(request, env);
+  if (!key.startsWith(user.id + "/")) throw new HttpError(403, "Wrong clip path.");
+  if (method === "DELETE") {
+    await env.MEDIA.delete(key);
+    return json({ ok: true }, 200, cors);
+  }
+  const size = Number(request.headers.get("Content-Length") || 0);
+  if (!size) throw new HttpError(411, "Empty upload.");
+  if (size > MAX_CLIP) throw new HttpError(413, "Clip is too large.");
+  if (await env.MEDIA.head(key)) throw new HttpError(409, "This clip already exists.");
+  await env.MEDIA.put(key, request.body, { httpMetadata: { contentType: request.headers.get("Content-Type") || "video/mp4" } });
+  return json({ path: key }, 200, cors);
+}
+
+// Public read: any site may fetch it (editor, export and transcription read clips with fetch()).
+async function serveMedia(request, env, key) {
+  const object = await env.MEDIA.get(key, { range: request.headers, onlyIf: request.headers });
+  const headers = new Headers({
+    "Access-Control-Allow-Origin": "*",
+    "Access-Control-Expose-Headers": "Content-Length, Content-Range, Accept-Ranges, ETag",
+    "Accept-Ranges": "bytes",
+    // Paths carry a timestamp and are never overwritten, so browsers may keep them.
+    "Cache-Control": "public, max-age=31536000, immutable",
+  });
+  if (!object) return new Response("Not found", { status: 404, headers });
+  object.writeHttpMetadata(headers);
+  headers.set("ETag", object.httpEtag);
+  const download = new URL(request.url).searchParams.get("download");
+  if (download) headers.set("Content-Disposition", "attachment; filename*=UTF-8''" + encodeURIComponent(download.slice(0, 120)));
+  if (!("body" in object)) return new Response(null, { status: 304, headers }); // If-None-Match hit
+
+  let status = 200;
+  let length = object.size;
+  if (request.headers.has("Range") && object.range) {
+    const range = object.range;
+    const suffix = typeof range.suffix === "number";
+    const start = suffix ? Math.max(0, object.size - range.suffix) : range.offset || 0;
+    const end = !suffix && typeof range.length === "number" ? start + range.length - 1 : object.size - 1;
+    headers.set("Content-Range", "bytes " + start + "-" + end + "/" + object.size);
+    length = end - start + 1;
+    status = 206;
+  }
+  headers.set("Content-Length", String(length));
+  return new Response(request.method === "HEAD" ? null : object.body, { status, headers });
 }
 
 // --- AI ---
@@ -129,6 +199,17 @@ async function embed(env, texts) {
 }
 
 // --- Supabase ---
+
+// The signed-in user, or, for the bulk import script, the user named in X-User-Id when the token is ADMIN_TOKEN.
+async function actorFrom(request, env) {
+  const token = bearer(request);
+  if (env.ADMIN_TOKEN && token === env.ADMIN_TOKEN) {
+    const id = request.headers.get("X-User-Id") || "";
+    if (!/^[0-9a-f-]{36}$/i.test(id)) throw new HttpError(400, "X-User-Id is required.");
+    return { id, admin: true };
+  }
+  return userFrom(token, env);
+}
 
 async function userFrom(token, env) {
   const res = await fetch(env.SUPABASE_URL + "/auth/v1/user", {
@@ -209,8 +290,8 @@ function corsHeaders(request, env) {
   const allowed = (env.ALLOWED_ORIGINS || "").split(",").map((item) => item.trim()).filter(Boolean);
   return {
     "Access-Control-Allow-Origin": allowed.includes(origin) ? origin : allowed[0] || "",
-    "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
-    "Access-Control-Allow-Headers": "Authorization, Content-Type",
+    "Access-Control-Allow-Methods": "GET, POST, PUT, DELETE, OPTIONS",
+    "Access-Control-Allow-Headers": "Authorization, Content-Type, X-User-Id",
     "Access-Control-Max-Age": "86400",
     Vary: "Origin",
   };

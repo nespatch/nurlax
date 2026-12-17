@@ -3,8 +3,9 @@ import { Timeline } from "./Timeline.jsx";
 import { loadProject, saveProject } from "./db.js";
 import { fitClips, frameSize, mediaHasSound, mediaLength, openExportTarget, renderMp4 } from "./export.js";
 import { supabase } from "./supabase.js";
-import { identify, resetIdentity, track } from "./analytics.js";
 import { trimVideo } from "./trim.js";
+import { mediaUrl, uploadMedia } from "./media.js";
+import { identify, resetIdentity, track } from "./analytics.js";
 import { timecode } from "./timecode.js";
 import { Waveform } from "./Waveform.jsx";
 import { AccountMenu, Avatar, nicknameOf, pictureOf } from "./AccountMenu.jsx";
@@ -1787,8 +1788,7 @@ export default function App() {
   }
 
   function publicClipFrom(path, title, author = null, userId = null) {
-    const { data } = supabase.storage.from("public-media").getPublicUrl(path);
-    return { path, url: data.publicUrl, name: title, author, userId };
+    return { path, url: mediaUrl(path), name: title, author, userId };
   }
 
   useEffect(() => {
@@ -1821,11 +1821,7 @@ export default function App() {
     if (!supabase || !account) throw new Error("Sign in before sending.");
     const safe = name.replace(/[^\w\-]+/g, " ").trim().slice(0, 60) || "clip";
     const path = account.id + "/" + Date.now() + "-" + safe + ".mp4";
-    const { error } = await supabase.storage.from("public-media").upload(path, clip, {
-      contentType: "video/mp4",
-      upsert: false,
-    });
-    if (error) throw new Error(error.message);
+    await uploadMedia(path, clip);
     const { error: rowError } = await supabase.from("videos").insert({
       user_id: account.id,
       title: name,
