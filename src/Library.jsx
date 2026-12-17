@@ -180,6 +180,7 @@ export function Library() {
     try {
       const page = await fetchClips(list.words, clips.length);
       if (listRef.current.id !== list.id) return; // the search changed meanwhile
+      track("feed_scrolled", { page: Math.round(clips.length / PAGE) + 1, search: list.words.length > 0 });
       setClips((current) => {
         const seen = new Set(current.map((clip) => clip.path));
         return [...current, ...page.clips.filter((clip) => !seen.has(clip.path))];
@@ -215,6 +216,7 @@ export function Library() {
   }, []);
 
   function startUpload() {
+    track("upload_clicked", { signed_in: Boolean(account) });
     if (!supabase || !account) return setSignIn("");
     pickRef.current?.click();
   }
@@ -226,6 +228,7 @@ export function Library() {
     try {
       const measured = await measureVideo(file);
       setDraft({ file, url: measured.url, duration: measured.duration });
+      track("upload_started", { seconds: Math.round(measured.duration), mb: Math.round(file.size / 1e5) / 10 });
     } catch (err) {
       setSignIn(err.message || "This video could not be opened.");
     }
@@ -269,10 +272,12 @@ export function Library() {
   // A lone hashtag ("#bmw") gets a hashtag page header.
   const tagPage = /^#[\p{L}\p{N}_-]+$/u.test(query.trim()) ? query.trim().slice(1).toLowerCase() : "";
   function openTag(tag) {
+    track("hashtag_clicked", { tag });
     setQuery("#" + tag);
     window.scrollTo({ top: 0, behavior: "smooth" });
   }
   const showSkeleton = !ready || (loading && clips.length === 0);
+  const listContext = tagPage ? "hashtag" : searching ? "search" : "feed";
 
   return (
     <div className="lib">
@@ -307,7 +312,7 @@ export function Library() {
           {!showSkeleton && !loading && clips.length === 0 && (
             <p className="lib-none">{searching ? "Nothing matches “" + query.trim() + "”." : "No clips yet. Be the first to upload one."}</p>
           )}
-          {!showSkeleton && clips.map((clip) => <ClipCard key={clip.path} clip={clip} onTag={openTag} />)}
+          {!showSkeleton && clips.map((clip) => <ClipCard key={clip.path} clip={clip} onTag={openTag} context={listContext} />)}
           {!showSkeleton && loadingMore && Array.from({ length: 4 }, (_, index) => <SkeletonCard key={"more" + index} />)}
         </div>
         {more && !loading && <div ref={endRef} className="lib-end" aria-hidden="true" />}
@@ -406,7 +411,7 @@ const playback = (() => {
     // Sound off: it keeps playing silently; it stays the chosen one until it leaves the screen.
     sound(video, on) {
       if (on) {
-        if (video.dataset.clip) track("clip_viewed", { clip: video.dataset.clip, source: "library_sound" });
+        if (video.dataset.clip) track("clip_viewed", { clip: video.dataset.clip, source: "library_sound", context: video.dataset.context });
         seen.forEach((_, other) => { if (other !== video) other.muted = true; });
         video.currentTime = 0;
         video.muted = false;
@@ -421,7 +426,8 @@ const playback = (() => {
 })();
 
 // One tile: shows its first frame, plays silently when it is the chosen one; the corner button turns its sound on and off.
-function ClipCard({ clip, onTag }) {
+// context: where the card was seen ("feed" | "search" | "hashtag"), sent with downloads and plays.
+function ClipCard({ clip, onTag, context = "feed" }) {
   const [loaded, setLoaded] = useState(false);
   const [loud, setLoud] = useState(false);
   const [near, setNear] = useState(false);
@@ -462,6 +468,7 @@ function ClipCard({ clip, onTag }) {
         <video
           ref={videoRef}
           data-clip={clip.path}
+          data-context={context}
           // #t=0.001 makes iOS Safari draw the first frame of a paused video.
           src={near ? clip.url + "#t=0.001" : undefined}
           playsInline
@@ -485,7 +492,7 @@ function ClipCard({ clip, onTag }) {
             <button key={tag} type="button" className="clip-tag" onClick={() => onTag?.(tag)}>#{tag}</button>
           ))}
         </p>
-        <DownloadButton path={clip.path} title={clip.name} className="clip-download" />
+        <DownloadButton path={clip.path} title={clip.name} className="clip-download" context={{ source: context }} />
       </div>
       {/* Author nicknames are hidden for now. */}
       {/* <div className="clip-meta">

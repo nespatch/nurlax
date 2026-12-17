@@ -78,10 +78,10 @@ export function ShareButton({ path, title, label = false }) {
 }
 
 // Download: the Worker serves the file as an attachment when the URL asks for it (?download=).
-export function DownloadButton({ path, title, label = false, className = "" }) {
+export function DownloadButton({ path, title, label = false, className = "", context = {} }) {
   const href = mediaUrl(path, { download: fileName(title) });
   return (
-    <a className={className || (label ? "pill" : "icon-btn")} href={href} download={fileName(title)} aria-label="Download" title="Download" onClick={() => track("clip_downloaded", { clip: path })}>
+    <a className={className || (label ? "pill" : "icon-btn")} href={href} download={fileName(title)} aria-label="Download" title="Download" onClick={() => track("clip_downloaded", { clip: path, ...context })}>
       <DownloadIcon />
       {label && <span>Download</span>}
     </a>

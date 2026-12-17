@@ -1,13 +1,14 @@
 // Product analytics (PostHog). Turned on only when VITE_POSTHOG_KEY is set in .env.
-// Events (the whole list, keep it small):
-//   site_visited      { page: "library" | "watch" }       once per page load ($pageview is captured too)
-//   clip_viewed       { clip, source: "watch" | "library_sound" }
-//   search_performed  { query, results, mode: "semantic" | "title" }
-//   clip_shared       { clip, via: "system" | "copy" }
-//   clip_downloaded   { clip }
-//   clip_uploaded     { clip, seconds, tags }
-//   telegram_clicked  {}
-//   signed_in / signed_out
+// Events (the whole list, keep it small). Main funnel: site_visited → clip_viewed → clip_downloaded.
+//   site_visited      { page: "library" }                  once per page load ($pageview is captured too)
+//   feed_scrolled     { page, search }                     the next page of clips was loaded (how deep people scroll)
+//   search_performed  { query, results, mode: "keywords" }
+//   hashtag_clicked   { tag }
+//   clip_viewed       { clip, source: "library_sound", context: "feed" | "search" | "hashtag" }   sound turned on
+//   clip_downloaded   { clip, source: "feed" | "search" | "hashtag" }
+//   upload_clicked    { signed_in }   →   upload_started { seconds, mb }   →   clip_uploaded { clip, seconds, tags }
+//   signed_in / signed_out, telegram_clicked
+//   clip_shared       { clip, via }    (share button is switched off for now)
 // "clip" is the clip's storage path (public anyway). No e-mails or nicknames are sent.
 import posthog from "posthog-js";
 
