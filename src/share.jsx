@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { mediaUrl } from "./media.js";
 import { track } from "./analytics.js";
 
@@ -77,13 +78,66 @@ export function ShareButton({ path, title, label = false }) {
   );
 }
 
+// In-app browsers on iPhone (TikTok, Instagram, Facebook) cannot save files: a download link just opens the player.
+const IN_APP_IOS =
+  typeof navigator !== "undefined" &&
+  /iPhone|iPad|iPod/i.test(navigator.userAgent) &&
+  /musical_ly|Bytedance|TikTok|Instagram|FBAN|FBAV/i.test(navigator.userAgent);
+
+// Ask iOS to reopen this clip's page in Safari (works on some iOS versions; the hint covers the rest).
+function openInSafari(path) {
+  const url = clipLink(path).replace(/^https:\/\//, "x-safari-https://");
+  window.location.href = url;
+}
+
+function OpenInBrowserHint({ path, onClose }) {
+  const [copied, setCopied] = useState(false);
+  async function copy() {
+    const url = clipLink(path);
+    try {
+      await navigator.clipboard.writeText(url);
+      setCopied(true);
+    } catch {
+      window.prompt("Copy the link", url);
+    }
+  }
+  return createPortal(
+    <div className="inapp-hint" role="dialog" aria-modal="true" onClick={onClose}>
+      <div className="inapp-hint-box" onClick={(e) => e.stopPropagation()}>
+        <b>Open in Safari to download</b>
+        <p>This app can't save videos. Tap <span className="inapp-dots">•••</span> in the top right corner and choose <b>Open in browser</b>, then tap Download again.</p>
+        <button type="button" className="inapp-hint-main" onClick={() => openInSafari(path)}>Open in Safari</button>
+        <button type="button" className="inapp-hint-alt" onClick={copy}>{copied ? "Link copied — paste it in Safari" : "Copy link"}</button>
+        <button type="button" className="inapp-hint-alt" onClick={onClose}>Close</button>
+      </div>
+    </div>,
+    document.body
+  );
+}
+
 // Download: the Worker serves the file as an attachment when the URL asks for it (?download=).
 export function DownloadButton({ path, title, label = false, className = "", context = {} }) {
+  const [hint, setHint] = useState(false);
   const href = mediaUrl(path, { download: fileName(title) });
+
+  function onClick(e) {
+    if (IN_APP_IOS) {
+      e.preventDefault();
+      track("clip_download_inapp", { clip: path, ...context });
+      setHint(true);
+      openInSafari(path);
+      return;
+    }
+    track("clip_downloaded", { clip: path, ...context });
+  }
+
   return (
-    <a className={className || (label ? "pill" : "icon-btn")} href={href} download={fileName(title)} aria-label="Download" title="Download" onClick={() => track("clip_downloaded", { clip: path, ...context })}>
-      <DownloadIcon />
-      {label && <span>Download</span>}
-    </a>
+    <>
+      <a className={className || (label ? "pill" : "icon-btn")} href={href} download={fileName(title)} aria-label="Download" title="Download" onClick={onClick}>
+        <DownloadIcon />
+        {label && <span>Download</span>}
+      </a>
+      {hint && <OpenInBrowserHint path={path} onClose={() => setHint(false)} />}
+    </>
   );
 }

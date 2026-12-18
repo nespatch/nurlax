@@ -6,6 +6,7 @@
 //   hashtag_clicked   { tag }
 //   clip_viewed       { clip, source: "library_sound", context: "feed" | "search" | "hashtag" }   sound turned on
 //   clip_downloaded   { clip, source: "feed" | "search" | "hashtag" }
+//   clip_download_inapp { clip, source }   Download tapped inside TikTok/Instagram on iPhone (sent to Safari instead)
 //   upload_clicked    { signed_in }   →   upload_started { seconds, mb }   →   clip_uploaded { clip, seconds, tags }
 //   signed_in / signed_out, telegram_clicked
 //   clip_shared       { clip, via }    (share button is switched off for now)
