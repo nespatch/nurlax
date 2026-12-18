@@ -11,6 +11,7 @@ import { MAX_CLIP_SECONDS, TrimSheet, measureVideo } from "./TrimSheet.jsx";
 import { /* extractAudio, */ ingestClip, searchApiEnabled /* , searchClips */ } from "./searchApi.js";
 import { useAccount } from "./useAccount.js";
 import { SignInSheet } from "./SignInSheet.jsx";
+import { ModelRequest } from "./ModelRequest.jsx";
 import { DownloadButton, IN_APP_IOS, /* ShareButton, */ TELEGRAM_URL } from "./share.jsx";
 
 const SKELETONS = 12;
@@ -311,6 +312,9 @@ export function Library() {
           {showSkeleton && Array.from({ length: SKELETONS }, (_, index) => <SkeletonCard key={index} />)}
           {!showSkeleton && !loading && clips.length === 0 && (
             <p className="lib-none">{searching ? "Nothing matches “" + query.trim() + "”." : "No clips yet. Be the first to upload one."}</p>
+          )}
+          {!showSkeleton && !loading && clips.length === 0 && searching && (
+            <ModelRequest search={query.trim()} userId={account?.id} />
           )}
           {!showSkeleton && clips.map((clip) => <ClipCard key={clip.path} clip={clip} onTag={openTag} context={listContext} />)}
           {!showSkeleton && loadingMore && Array.from({ length: 4 }, (_, index) => <SkeletonCard key={"more" + index} />)}

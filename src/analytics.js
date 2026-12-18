@@ -4,6 +4,7 @@
 //   feed_scrolled     { page, search }                     the next page of clips was loaded (how deep people scroll)
 //   search_performed  { query, results, mode: "keywords" }
 //   hashtag_clicked   { tag }
+//   model_requested   { model, with_contact }   "Can't find your car?" form under an empty search (no contact sent)
 //   clip_viewed       { clip, source: "library_sound", context: "feed" | "search" | "hashtag" }   sound turned on
 //   clip_downloaded   { clip, source: "feed" | "search" | "hashtag" }
 //   clip_download_inapp { clip, source }   Download tapped inside TikTok/Instagram on iPhone (sent to Safari instead)
