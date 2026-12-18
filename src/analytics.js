@@ -14,7 +14,9 @@
 import posthog from "posthog-js";
 
 const key = import.meta.env.VITE_POSTHOG_KEY;
-const host = import.meta.env.VITE_POSTHOG_HOST || "https://us.i.posthog.com";
+// Events go through our own domain (functions/ingest), because TikTok's in-app browser and ad blockers
+// drop requests to posthog.com. In dev, vite.config.js forwards /ingest the same way.
+const host = "/ingest";
 
 let enabled = false;
 
@@ -22,6 +24,7 @@ export function initAnalytics() {
   if (enabled || !key) return;
   posthog.init(key, {
     api_host: host,
+    ui_host: "https://us.posthog.com", // links from the toolbar go to PostHog itself
     person_profiles: "identified_only", // anonymous visitors don't create person profiles
     capture_pageview: true,
     capture_pageleave: true,
