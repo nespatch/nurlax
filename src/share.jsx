@@ -79,7 +79,7 @@ export function ShareButton({ path, title, label = false }) {
 }
 
 // In-app browsers on iPhone (TikTok, Instagram, Facebook) cannot save files: a download link just opens the player.
-const IN_APP_IOS =
+export const IN_APP_IOS =
   typeof navigator !== "undefined" &&
   /iPhone|iPad|iPod/i.test(navigator.userAgent) &&
   /musical_ly|Bytedance|TikTok|Instagram|FBAN|FBAV/i.test(navigator.userAgent);

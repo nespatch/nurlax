@@ -207,7 +207,7 @@ export function TrimSheet({ file, url, duration, onClose, onSend }) {
 
         <div className="trim-body">
           <div className="trim-stage" onClick={togglePlay}>
-            <video ref={videoRef} className="trim-video" src={url} playsInline />
+            <video ref={videoRef} className="trim-video" src={url} playsInline webkit-playsinline="true" />
             {!playing && (
               <span className="trim-play" aria-hidden="true">
                 <svg viewBox="0 0 24 24"><path d="M8 5.5v13l11-6.5z" /></svg>

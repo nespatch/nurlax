@@ -11,7 +11,7 @@ import { MAX_CLIP_SECONDS, TrimSheet, measureVideo } from "./TrimSheet.jsx";
 import { /* extractAudio, */ ingestClip, searchApiEnabled /* , searchClips */ } from "./searchApi.js";
 import { useAccount } from "./useAccount.js";
 import { SignInSheet } from "./SignInSheet.jsx";
-import { DownloadButton, /* ShareButton, */ TELEGRAM_URL } from "./share.jsx";
+import { DownloadButton, IN_APP_IOS, /* ShareButton, */ TELEGRAM_URL } from "./share.jsx";
 
 const SKELETONS = 12;
 
@@ -382,7 +382,9 @@ const playback = (() => {
       chosen.muted = true;
       chosen = null;
     }
-    const next = chosen || mostVisible();
+    // In TikTok/Instagram on iPhone a play that the user did not start opens the full-screen player
+    // and breaks scrolling, so there only a tapped tile plays.
+    const next = chosen || (IN_APP_IOS ? null : mostVisible());
     if (next !== active) {
       active?.pause();
       active = next;
@@ -431,17 +433,24 @@ function ClipCard({ clip, onTag, context = "feed" }) {
   const [loaded, setLoaded] = useState(false);
   const [loud, setLoud] = useState(false);
   const [near, setNear] = useState(false);
+  const [playing, setPlaying] = useState(false);
   const videoRef = useRef(null);
 
   useEffect(() => {
     const video = videoRef.current;
     if (!video) return undefined;
     const quiet = () => setLoud(!video.muted);
+    const onPlay = () => setPlaying(true);
+    const onPause = () => setPlaying(false);
     video.addEventListener("volumechange", quiet);
+    video.addEventListener("play", onPlay);
+    video.addEventListener("pause", onPause);
     const stop = playback.register(video, setNear);
     return () => {
       stop();
       video.removeEventListener("volumechange", quiet);
+      video.removeEventListener("play", onPlay);
+      video.removeEventListener("pause", onPause);
     };
   }, []);
 
@@ -472,12 +481,20 @@ function ClipCard({ clip, onTag, context = "feed" }) {
           // #t=0.001 makes iOS Safari draw the first frame of a paused video.
           src={near ? clip.url + "#t=0.001" : undefined}
           playsInline
+          webkit-playsinline="true"
           muted
           loop
           preload="metadata"
           onLoadedData={() => { setLoaded(true); playback.refresh(); }}
+          // Without autoplay iOS may stop at metadata, so in-app browsers show the tile once that is in.
+          onLoadedMetadata={IN_APP_IOS ? () => setLoaded(true) : undefined}
           onClick={toggleSound}
         />
+        {IN_APP_IOS && !playing && (
+          <span className="clip-play" aria-hidden="true">
+            <svg viewBox="0 0 24 24"><path d="M8 5.5v13l11-6.5z" /></svg>
+          </span>
+        )}
         <button type="button" className={"clip-sound" + (loud ? " on" : "")} onClick={toggleSound} aria-label={loud ? "Mute" : "Unmute"}>
           <svg viewBox="0 0 24 24" aria-hidden="true">
             <path d="M4 9.5h3.5L12 6v12l-4.5-3.5H4z" />

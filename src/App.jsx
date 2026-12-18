@@ -1921,7 +1921,7 @@ export default function App() {
                         const node = event.currentTarget;
                         if (node.naturalWidth && node.naturalHeight) node.style.aspectRatio = node.naturalWidth + " / " + node.naturalHeight;
                       }} />}
-                      {file.kind === "video" && <video src={file.url} muted draggable={false} onLoadedMetadata={(event) => {
+                      {file.kind === "video" && <video src={file.url} playsInline webkit-playsinline="true" muted draggable={false} onLoadedMetadata={(event) => {
                         const node = event.currentTarget;
                         if (node.videoWidth && node.videoHeight) node.style.aspectRatio = node.videoWidth + " / " + node.videoHeight;
                       }} />}
@@ -1973,6 +1973,7 @@ export default function App() {
                       <video
                         src={clip.url}
                         playsInline
+                        webkit-playsinline="true"
                         muted
                         loop
                         preload="metadata"

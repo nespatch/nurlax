@@ -145,6 +145,7 @@ export function Player({ src, onMissing }) {
         ref={videoRef}
         src={src}
         playsInline
+        webkit-playsinline="true"
         loop
         preload="auto"
         onLoadedData={() => setLoaded(true)}
