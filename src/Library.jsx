@@ -12,7 +12,7 @@ import { /* extractAudio, */ ingestClip, searchApiEnabled /* , searchClips */ } 
 import { useAccount } from "./useAccount.js";
 import { SignInSheet } from "./SignInSheet.jsx";
 import { ModelRequest } from "./ModelRequest.jsx";
-import { DownloadButton, IN_APP_IOS, /* ShareButton, */ TELEGRAM_URL } from "./share.jsx";
+import { DownloadButton, IN_APP_IOS, ShareButton, TELEGRAM_URL } from "./share.jsx";
 
 const SKELETONS = 12;
 
@@ -521,8 +521,7 @@ function ClipCard({ clip, onTag, context = "feed" }) {
           <span>{nickname}</span>
         </span>
       </div> */}
-      {/* Share links open the watch page, which is switched off for now. */}
-      {/* <ShareButton path={clip.path} title={clip.name} /> */}
+      <ShareButton path={clip.path} title={clip.name} />
     </article>
   );
 }
