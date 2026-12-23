@@ -15,6 +15,7 @@ import { SignInSheet } from "./SignInSheet.jsx";
 export function Watch({ path }) {
   const { account } = useAccount();
   const [info, setInfo] = useState(null); // { title, nickname } once loaded
+  const [tags, setTags] = useState([]); // hashtags, only for analytics
   const [missing, setMissing] = useState(false);
   const [signIn, setSignIn] = useState(null);
   const [query, setQuery] = useState("");
@@ -27,6 +28,10 @@ export function Watch({ path }) {
       if (error) console.warn("clip_by_path failed (was supabase/watch.sql run?):", error.message);
       const row = Array.isArray(data) ? data[0] : null;
       setInfo({ title: row?.title || "Untitled clip", nickname: row?.nickname || "" });
+    });
+    supabase.from("videos").select("tags").eq("path", path).maybeSingle().then(({ data, error }) => {
+      if (error) console.warn("loading clip tags failed:", error.message);
+      setTags(data?.tags || []);
     });
   }, [path]);
 
@@ -65,7 +70,7 @@ export function Watch({ path }) {
           {!missing && (
             <div className="watch-actions">
               <ShareButton path={path} title={info?.title || "Clip"} label />
-              <DownloadButton path={path} title={info?.title || "clip"} label />
+              <DownloadButton path={path} title={info?.title || "clip"} tags={tags} label context={{ source: "watch" }} />
             </div>
           )}
         </div>

@@ -4,7 +4,7 @@ import { mediaUrl } from "./media.js";
 import { track } from "./analytics.js";
 
 // Public address of the site: shared links always point here, even when shared from localhost or a preview build.
-export const SITE_URL = "https://nurlax.pages.dev";
+export const SITE_URL = "https://www.nurlax.xyz";
 
 // Watch page on this site (for links inside the app).
 export const TELEGRAM_URL = "https://t.me/+TLvXD9rJTKNkNDJi";
@@ -16,6 +16,21 @@ export function watchHref(path) {
 // Watch-page link for sharing: always on the public domain.
 export function clipLink(path) {
   return SITE_URL + watchHref(path);
+}
+
+// The link the Share button gives out: marked, so analytics can tell who came from it.
+export function shareLink(path) {
+  return clipLink(path) + "&from=share";
+}
+
+// True when the page was opened from a Share link. The mark is then removed from the address bar,
+// so reloading or copying the address does not count as another visit from Share.
+export function takeShareMark() {
+  const url = new URL(window.location.href);
+  if (url.searchParams.get("from") !== "share") return false;
+  url.searchParams.delete("from");
+  window.history.replaceState(window.history.state, "", url);
+  return true;
 }
 
 export function watchPathFromUrl() {
@@ -50,7 +65,7 @@ export function ShareButton({ path, title, label = false }) {
   useEffect(() => () => clearTimeout(timer.current), []);
 
   async function share() {
-    const url = clipLink(path);
+    const url = shareLink(path);
     if (navigator.share && matchMedia("(pointer: coarse)").matches) {
       try {
         await navigator.share({ title, url });
@@ -69,7 +84,7 @@ export function ShareButton({ path, title, label = false }) {
     timer.current = setTimeout(() => setCopied(false), 1600);
   }
 
-  const text = copied ? "Link copied" : "Share";
+  const text = copied ? "Copied" : "Share";
   return (
     <button type="button" className={(label ? "pill" : "icon-btn") + (copied ? " done" : "")} onClick={share} aria-label={text} title={text}>
       {copied ? <CheckIcon /> : <ShareIcon />}
@@ -116,19 +131,21 @@ function OpenInBrowserHint({ path, onClose }) {
 }
 
 // Download: the Worker serves the file as an attachment when the URL asks for it (?download=).
-export function DownloadButton({ path, title, label = false, className = "", context = {} }) {
+export function DownloadButton({ path, title, tags = [], label = false, className = "", context = {} }) {
   const [hint, setHint] = useState(false);
   const href = mediaUrl(path, { download: fileName(title) });
+  // Lets us tell in PostHog which clip it was: name, hashtags and a link to open it.
+  const details = { clip: path, title, tags: tags || [], url: clipLink(path), ...context };
 
   function onClick(e) {
     if (IN_APP_IOS) {
       e.preventDefault();
-      track("clip_download_inapp", { clip: path, ...context });
+      track("clip_download_inapp", details);
       setHint(true);
       openInSafari(path);
       return;
     }
-    track("clip_downloaded", { clip: path, ...context });
+    track("clip_downloaded", details);
   }
 
   return (

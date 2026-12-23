@@ -65,7 +65,8 @@ export function TopBar({ account, onSignIn, onNickname, onUpload, children }) {
       <div className="lib-inner">
         <div className="lib-top-row">
           <a className="lib-brand" href="/">
-            <img src="/logo.png" alt="nurlax" width="80" height="22" />
+            <img src="/logo-domain.png" alt="www.nurlax.xyz" width="155" height="22" />
+            <span className="lib-slogan">Clips for edits</span>
           </a>
           {children}
           <div className="lib-top-actions">
@@ -91,11 +92,21 @@ export function TopBar({ account, onSignIn, onNickname, onUpload, children }) {
 
 // The full-width search field under the header. Enter submits (the watch page uses that to go to results).
 export function SearchBox({ value, onChange, onSubmit, inputRef, autoFocus = false }) {
+  const ownRef = useRef(null);
+  const fieldRef = inputRef || ownRef;
+
+  function submit(event) {
+    event.preventDefault();
+    if (!value.trim()) return fieldRef.current?.focus(); // nothing typed yet: open the keyboard instead
+    fieldRef.current?.blur(); // hides the phone keyboard so the results are visible
+    onSubmit?.(value);
+  }
+
   return (
-    <form className="lib-search" role="search" onSubmit={(event) => { event.preventDefault(); onSubmit?.(value); inputRef?.current?.blur(); }}>
+    <form className="lib-search" role="search" onSubmit={submit}>
       <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5" /><path d="m20 20-4.2-4.2" /></svg>
       <input
-        ref={inputRef}
+        ref={fieldRef}
         type="search"
         placeholder="Search"
         aria-label="Search moments"
@@ -105,10 +116,11 @@ export function SearchBox({ value, onChange, onSubmit, inputRef, autoFocus = fal
         onChange={(event) => onChange(event.target.value)}
       />
       {value && (
-        <button type="button" className="lib-clear" aria-label="Clear" onClick={() => { onChange(""); inputRef?.current?.focus(); }}>
+        <button type="button" className="lib-clear" aria-label="Clear" onClick={() => { onChange(""); fieldRef.current?.focus(); }}>
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 7l10 10M17 7 7 17" /></svg>
         </button>
       )}
+      <button type="submit" className="lib-search-go">Search</button>
     </form>
   );
 }
@@ -127,6 +139,7 @@ export function Library() {
   const [draft, setDraft] = useState(null);
   const [signIn, setSignIn] = useState(null);
   const searchRef = useRef(null);
+  const pageRef = useRef(null); // the scrolling page
   const pickRef = useRef(null);
 
   // Search (debounced): by meaning through the Worker when there is a query, newest first otherwise.
@@ -281,7 +294,7 @@ export function Library() {
   const listContext = tagPage ? "hashtag" : searching ? "search" : "feed";
 
   return (
-    <div className="lib">
+    <div className="lib" ref={pageRef}>
       <TopBar
         account={account}
         onSignIn={() => setSignIn("")}
@@ -290,7 +303,7 @@ export function Library() {
           clip.userId === userId ? { ...clip, author: { ...(clip.author || {}), nickname } } : clip
         )))}
       >
-        <SearchBox value={query} onChange={setQuery} inputRef={searchRef} />
+        <SearchBox value={query} onChange={setQuery} onSubmit={() => pageRef.current?.scrollTo({ top: 0 })} inputRef={searchRef} />
       </TopBar>
 
       <main className="lib-inner lib-main">
@@ -343,6 +356,7 @@ function SkeletonCard() {
       <p className="clip-caption">
         <span className="skeleton-line" style={{ width: "54%" }} />
       </p>
+      <div className="clip-buttons" />
     </div>
   );
 }
@@ -513,7 +527,6 @@ function ClipCard({ clip, onTag, context = "feed" }) {
             <button key={tag} type="button" className="clip-tag" onClick={() => onTag?.(tag)}>#{tag}</button>
           ))}
         </p>
-        <DownloadButton path={clip.path} title={clip.name} className="clip-download" context={{ source: context }} />
       </div>
       {/* Author nicknames are hidden for now. */}
       {/* <div className="clip-meta">
@@ -521,7 +534,10 @@ function ClipCard({ clip, onTag, context = "feed" }) {
           <span>{nickname}</span>
         </span>
       </div> */}
-      <ShareButton path={clip.path} title={clip.name} />
+      <div className="clip-buttons">
+        <DownloadButton path={clip.path} title={clip.name} tags={clip.tags} label context={{ source: context }} />
+        <ShareButton path={clip.path} title={clip.name} label />
+      </div>
     </article>
   );
 }

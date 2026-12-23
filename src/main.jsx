@@ -5,11 +5,12 @@ import { createRoot } from "react-dom/client";
 // import App from "./App.jsx";
 import { Library } from "./Library.jsx";
 import { Watch } from "./Watch.jsx";
-import { watchPathFromUrl } from "./share.jsx";
+import { takeShareMark, watchPathFromUrl } from "./share.jsx";
 import "./index.css";
-import { initAnalytics, track } from "./analytics.js";
+import { initAnalytics, setCameFrom, track } from "./analytics.js";
 
 initAnalytics();
+if (takeShareMark()) setCameFrom("share");
 
 const watchPath = watchPathFromUrl();
 track("site_visited", { page: watchPath ? "watch" : "library" });

@@ -1550,8 +1550,9 @@ button, input { font: inherit; color: inherit; }
   border-bottom: 1px solid var(--lib-line);
 }
 .lib-top-row { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 12px; padding: 9px 0 10px; }
-.lib-brand { display: inline-flex; align-items: center; flex: none; text-decoration: none; }
+.lib-brand { display: inline-flex; flex-direction: column; align-items: flex-start; gap: 2px; flex: none; text-decoration: none; }
 .lib-brand img { width: auto; height: 22px; display: block; }
+.lib-slogan { color: var(--lib-dim); font-size: 12px; font-weight: 500; line-height: 14px; white-space: nowrap; }
 .lib-top-actions { display: flex; align-items: center; gap: 8px; margin-left: auto; }
 .lib-top-actions .telegram { margin-right: 0; width: 30px; height: 30px; }
 .lib-top-actions .telegram svg { width: 22px; height: 22px; }
@@ -1632,6 +1633,23 @@ button, input { font: inherit; color: inherit; }
   cursor: pointer;
 }
 .lib-clear:hover { background: rgba(255, 255, 255, 0.07); color: var(--lib-text); }
+.lib-search { min-width: 0; padding-right: 3px; }
+.lib-search-go {
+  flex: none;
+  align-self: stretch;
+  margin: 3px 0;
+  padding: 0 14px;
+  border: 0;
+  border-radius: 2px;
+  background: var(--accent);
+  color: #fff;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 0.12s;
+}
+.lib-search-go:hover { background: var(--accent-hover); }
 .lib-clear svg { width: 13px; height: 13px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; }
 
 /* Section title over the grid, with a hairline under it */
@@ -1784,6 +1802,16 @@ button, input { font: inherit; color: inherit; }
 .icon-btn svg, .pill svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 .icon-btn svg.fill, .pill svg.fill { fill: currentColor; stroke: none; }
 .icon-btn.done, .pill.done { color: #5ad17f; }
+/* Download and share under each card: soft grey, always visible */
+.clip-buttons { container-type: inline-size; display: flex; gap: 6px; min-height: 34px; margin-top: 8px; }
+.clip-buttons .pill { flex: 1 1 0; min-width: 0; height: 34px; padding: 0 8px; border-color: transparent; background: var(--lib-field); white-space: nowrap; }
+.clip-buttons .pill svg { flex: none; }
+.clip-buttons .pill:hover, .clip-buttons .pill:active { background: #262629; }
+/* Narrow cards (two columns on a phone): share keeps only its icon */
+@container (max-width: 199px) {
+  .clip-buttons button.pill { flex: 0 0 38px; padding: 0; }
+  .clip-buttons button.pill span { display: none; }
+}
 
 /* "Open in Safari" hint for in-app browsers (TikTok, Instagram) that cannot download; rendered into body */
 .inapp-hint { position: fixed; inset: 0; z-index: 1000; display: flex; align-items: flex-end; justify-content: center; padding: 16px; background: rgba(0, 0, 0, 0.6); }
@@ -1869,10 +1897,13 @@ button, input { font: inherit; color: inherit; }
 .watch-title { margin: 0; font-size: 19px; line-height: 25px; font-weight: 600; letter-spacing: -0.02em; overflow-wrap: anywhere; }
 .watch-meta .clip-author { flex: none; display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 13px; line-height: 18px; }
 .watch-actions { flex: none; display: flex; gap: 8px; }
-/* Phones: square icon buttons so the title keeps its room */
+.watch-actions .pill { border-color: transparent; background: var(--lib-field); }
+.watch-actions .pill:hover, .watch-actions .pill:active { background: #262629; }
+/* Phones: the buttons take their own full-width row under the title */
 @media (max-width: 520px) {
-  .watch-actions .pill { width: 34px; height: 34px; padding: 0; justify-content: center; }
-  .watch-actions .pill span { display: none; }
+  .watch-meta { flex-direction: column; align-items: stretch; }
+  .watch-text { flex: none; }
+  .watch-actions .pill { flex: 1 1 0; height: 40px; }
 }
 .watch-more {
   display: inline-flex;
@@ -2006,21 +2037,6 @@ button, input { font: inherit; color: inherit; }
 .lib-main > .lib-grid:first-child { margin-top: 18px; }
 @media (min-width: 640px) { .lib-main > .lib-grid:first-child { margin-top: 26px; } }
 
-/* Card footer: hashtags on the left, a quiet accent download icon on the right (40px tap target) */
-.clip-foot { display: flex; align-items: flex-start; gap: 4px; margin-top: 6px; }
-.clip-foot .clip-caption { flex: 1; min-width: 0; margin: 10px 0 0; }
-.clip-download {
-  flex: none;
-  display: grid;
-  place-items: center;
-  width: 40px;
-  height: 40px;
-  margin-right: -8px;
-  border-radius: 50%;
-  color: var(--accent);
-  -webkit-tap-highlight-color: transparent;
-  transition: background 0.12s;
-}
-.clip-download svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
-.clip-download:hover, .clip-download:active { background: rgba(255, 27, 95, 0.12); }
-.clip-download:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+/* Card footer: title and hashtags */
+.clip-foot { display: flex; align-items: flex-start; }
+.clip-foot .clip-caption { flex: 1; min-width: 0; margin: 8px 0 0; }

@@ -6,11 +6,12 @@
 //   hashtag_clicked   { tag }
 //   model_requested   { model, with_contact }   "Can't find your car?" form under an empty search (no contact sent)
 //   clip_viewed       { clip, source: "library_sound", context: "feed" | "search" | "hashtag" }   sound turned on
-//   clip_downloaded   { clip, source: "feed" | "search" | "hashtag" }
-//   clip_download_inapp { clip, source }   Download tapped inside TikTok/Instagram on iPhone (sent to Safari instead)
+//   clip_downloaded   { clip, title, tags: [...], url, source: "feed" | "search" | "hashtag" | "watch" }
+//   clip_download_inapp { same as clip_downloaded }   Download tapped inside TikTok/Instagram on iPhone (sent to Safari instead)
 //   upload_clicked    { signed_in }   →   upload_started { seconds, mb }   →   clip_uploaded { clip, seconds, tags }
 //   signed_in / signed_out, telegram_clicked
 //   clip_shared       { clip, via: "system" | "copy" }
+// Visits from a Share link: every event of that session also carries came_from: "share".
 // "clip" is the clip's storage path (public anyway). No e-mails or nicknames are sent.
 import posthog from "posthog-js";
 
@@ -38,6 +39,12 @@ export function initAnalytics() {
 export function track(event, properties) {
   if (!enabled) return;
   try { posthog.capture(event, properties); } catch { /* analytics must never break the app */ }
+}
+
+// Marks every event of this session with where the visitor came from ("share").
+export function setCameFrom(source) {
+  if (!enabled) return;
+  try { posthog.register_for_session({ came_from: source }); } catch { /* ignore */ }
 }
 
 // Links events to the signed-in account by its id only.
