@@ -73,7 +73,7 @@ export function TopBar({ account, onSignIn, onNickname, onUpload, children }) {
             {onUpload && (
               <button className="lib-top-upload" type="button" onClick={onUpload}>
                 <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V6" /><path d="m6.5 11.5 5.5-5.5 5.5 5.5" /></svg>
-                Upload
+                Add clip
               </button>
             )}
             <a className="telegram" href={TELEGRAM_URL} target="_blank" rel="noreferrer" aria-label="Telegram community" title="Telegram community" onClick={() => track("telegram_clicked")}>
@@ -336,9 +336,9 @@ export function Library() {
       </main>
 
       <input ref={pickRef} type="file" accept="video/*" hidden onChange={onPick} />
-      <button className="lib-upload" type="button" onClick={startUpload} aria-label="Upload">
+      <button className="lib-upload" type="button" onClick={startUpload} aria-label="Add clip">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V6" /><path d="m6.5 11.5 5.5-5.5 5.5 5.5" /></svg>
-        <span>Upload</span>
+        <span>Add clip</span>
       </button>
 
       {draft && (
