@@ -50,7 +50,7 @@ function useFrames(url, duration) {
   return frames;
 }
 
-export function TrimSheet({ file, url, duration, onClose, onSend }) {
+export function TrimSheet({ file, url, duration, initialHashtags = "", onClose, onSend }) {
   const videoRef = useRef(null);
   const stripRef = useRef(null);
   const dragRef = useRef(null);
@@ -58,7 +58,7 @@ export function TrimSheet({ file, url, duration, onClose, onSend }) {
   const [start, setStart] = useState(0);
   const [end, setEnd] = useState(Math.min(duration, DEFAULT_SECONDS));
   const [name, setName] = useState("");
-  const [hashtags, setHashtags] = useState("");
+  const [hashtags, setHashtags] = useState(initialHashtags);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [playing, setPlaying] = useState(false);

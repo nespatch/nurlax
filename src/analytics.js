@@ -4,12 +4,14 @@
 //   feed_scrolled     { page, search }                     the next page of clips was loaded (how deep people scroll)
 //   search_performed  { query, results, mode: "keywords" }
 //   hashtag_clicked   { tag }
-//   model_requested   { model, with_contact }   "Can't find your car?" form under an empty search (no contact sent)
-//   clip_viewed       { clip, source: "library_sound", context: "feed" | "search" | "hashtag" }   sound turned on
-//   clip_downloaded   { clip, title, tags: [...], url, source: "feed" | "search" | "hashtag" | "watch" }
+//   extra_shown → extra_opened → extra_more_clicked, extra_closed   the folded row of other clips under a poor search
+//                     { query, results, extra }   what was typed, how many clips it found, what the row shows ("bmw m5" | "newest")
+//   clip_wanted       { query, count }   "I want this clip" under an empty search; count = votes so far
+//   clip_viewed       { clip, source: "library_sound", context: "feed" | "search" | "hashtag" | "extra" }   sound turned on
+//   clip_downloaded   { clip, title, tags: [...], url, source: "feed" | "search" | "hashtag" | "extra" | "watch" }   extra = the row under a search that found little
 //   clip_download_inapp { same as clip_downloaded }   Download tapped inside TikTok/Instagram on iPhone (sent to Safari instead)
-//   upload_clicked    { signed_in }   →   upload_started { seconds, mb }   →   clip_uploaded { clip, seconds, tags }
-//   signed_in / signed_out, telegram_clicked
+//   upload_clicked    { signed_in, source: "button" | "empty_search" }   →   upload_started { seconds, mb }   →   clip_uploaded { clip, seconds, tags }
+//   signed_in / signed_out
 //   clip_shared       { clip, via: "system" | "copy" }
 // Visits from a Share link: every event of that session also carries came_from: "share".
 // "clip" is the clip's storage path (public anyway). No e-mails or nicknames are sent.

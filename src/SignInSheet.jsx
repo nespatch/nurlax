@@ -1,8 +1,8 @@
 import { useState } from "react";
 import { supabase } from "./supabase.js";
 
-// Google sign-in dialog. The page returns to the current URL after sign-in.
-export function SignInSheet({ message = "", onClose }) {
+// Google sign-in dialog. After sign-in the page returns to returnTo, or to the current URL.
+export function SignInSheet({ message = "", returnTo, onClose }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(supabase ? message : "Sign-in is not connected yet.");
 
@@ -11,7 +11,7 @@ export function SignInSheet({ message = "", onClose }) {
     setError("");
     const { error: failure } = await supabase.auth.signInWithOAuth({
       provider: "google",
-      options: { redirectTo: window.location.href },
+      options: { redirectTo: returnTo || window.location.href },
     });
     if (failure) {
       setBusy(false);

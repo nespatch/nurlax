@@ -11,8 +11,8 @@ import { MAX_CLIP_SECONDS, TrimSheet, measureVideo } from "./TrimSheet.jsx";
 import { /* extractAudio, */ ingestClip, searchApiEnabled /* , searchClips */ } from "./searchApi.js";
 import { useAccount } from "./useAccount.js";
 import { SignInSheet } from "./SignInSheet.jsx";
-import { ModelRequest } from "./ModelRequest.jsx";
-import { DownloadButton, IN_APP_IOS, ShareButton, TELEGRAM_URL } from "./share.jsx";
+import { EmptySearch } from "./EmptySearch.jsx";
+import { DownloadButton, IN_APP_IOS, ShareButton } from "./share.jsx";
 
 const SKELETONS = 12;
 
@@ -21,6 +21,8 @@ function clipFrom(path, title, author = null, userId = null, tags = []) {
 }
 
 const PAGE = 48;
+const FEW = 6; // a search with fewer clips than this gets a row of other clips under it
+const EXTRA = 8; // clips in that row
 
 // Keywords: letters/digits only, so they are safe inside the PostgREST filter. "#bmw" = hashtag only.
 function wordsOf(query) {
@@ -29,13 +31,13 @@ function wordsOf(query) {
 }
 
 // One page of clips, newest first, with the total count (first page only) and authors filled in.
-async function fetchClips(words, from) {
+async function fetchClips(words, from, size = PAGE) {
   let request = supabase
     .from("videos")
-    .select("title, path, user_id, tags", from === 0 ? { count: "exact" } : undefined)
+    .select("title, path, user_id, tags", from === 0 && size === PAGE ? { count: "exact" } : undefined)
     .order("created_at", { ascending: false })
     .order("path", { ascending: true }) // tie-break: bulk uploads share timestamps, pages must not overlap
-    .range(from, from + PAGE - 1);
+    .range(from, from + size - 1);
   // Every word must match: "#word" → a hashtag starting with it; "word" → such a hashtag or a title containing it.
   // tags_text = " tag1 tag2" (supabase/tags_search.sql), so "% word%" is the start of any hashtag.
   for (const word of words) {
@@ -54,10 +56,26 @@ async function fetchClips(words, from) {
     (people || []).forEach((person) => { authors[person.id] = { nickname: person.nickname, avatar: person.avatar_url }; });
   }
   const clips = (data || []).map((item) => clipFrom(item.path, item.title, authors[item.user_id] || null, item.user_id, item.tags));
-  return { clips, count: count ?? null, more: (data || []).length === PAGE };
+  return { clips, count: count ?? null, more: (data || []).length === size };
 }
 
-// Sticky header, one strict row: logo · search · upload · telegram · account.
+// Clips for the row under a search that found little: the same search with words dropped from the end
+// ("bmw m5 f90" → "bmw m5" → "bmw"), then from the start, then simply the newest clips (words: []).
+async function fetchExtra(words, found) {
+  const shown = new Set(found.map((clip) => clip.path));
+  const attempts = [];
+  for (let end = words.length - 1; end > 0; end -= 1) attempts.push(words.slice(0, end));
+  for (let start = 1; start < words.length; start += 1) attempts.push(words.slice(start));
+  attempts.push([]);
+  for (const attempt of attempts) {
+    const page = await fetchClips(attempt, 0, EXTRA + shown.size);
+    const clips = page.clips.filter((clip) => !shown.has(clip.path)).slice(0, EXTRA);
+    if (clips.length) return { words: attempt, clips };
+  }
+  return null;
+}
+
+// Sticky header, one strict row: logo · search · upload · account.
 // On phones the search drops to its own full-width row under the others.
 export function TopBar({ account, onSignIn, onNickname, onUpload, children }) {
   return (
@@ -76,12 +94,6 @@ export function TopBar({ account, onSignIn, onNickname, onUpload, children }) {
                 Add clip
               </button>
             )}
-            <a className="telegram" href={TELEGRAM_URL} target="_blank" rel="noreferrer" aria-label="Telegram community" title="Telegram community" onClick={() => track("telegram_clicked")}>
-              <svg viewBox="0 0 24 24" aria-hidden="true">
-                <circle cx="12" cy="12" r="9" fill="#fff" />
-                <path fill="#2AABEE" d="M11.944 0A12 12 0 0 0 0 12a12 12 0 0 0 12 12 12 12 0 0 0 12-12A12 12 0 0 0 12 0a12 12 0 0 0-.056 0zm4.962 7.224c.1-.002.321.023.465.14a.506.506 0 0 1 .171.325c.016.093.036.306.02.472-.18 1.898-.962 6.502-1.36 8.627-.168.9-.499 1.201-.82 1.23-.696.065-1.225-.46-1.9-.902-1.056-.693-1.653-1.124-2.678-1.8-1.185-.78-.417-1.21.258-1.91.177-.184 3.247-2.977 3.307-3.23.007-.032.014-.15-.056-.212s-.174-.041-.249-.024c-.106.024-1.793 1.14-5.061 3.345-.48.33-.913.49-1.302.48-.428-.008-1.252-.241-1.865-.44-.752-.245-1.349-.374-1.297-.789.027-.216.325-.437.893-.663 3.498-1.524 5.83-2.529 6.998-3.014 3.332-1.386 4.025-1.627 4.476-1.635z" />
-              </svg>
-            </a>
             <AccountMenu supabase={supabase} account={account} onNickname={onNickname} onSignIn={onSignIn} />
           </div>
         </div>
@@ -134,6 +146,7 @@ export function Library() {
   const [total, setTotal] = useState(null);
   const [more, setMore] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
+  const [extra, setExtra] = useState(null); // { words, clips }: the row under a search that found little
   const listRef = useRef({ words: [], id: 0, busy: false }); // the list being shown, for loading its next pages
   const endRef = useRef(null);
   const [draft, setDraft] = useState(null);
@@ -141,6 +154,7 @@ export function Library() {
   const searchRef = useRef(null);
   const pageRef = useRef(null); // the scrolling page
   const pickRef = useRef(null);
+  const draftTagsRef = useRef(""); // hashtags to start the next upload with
 
   // Search (debounced): by meaning through the Worker when there is a query, newest first otherwise.
   useEffect(() => {
@@ -173,9 +187,18 @@ export function Library() {
       setClips(page.clips);
       setTotal(page.count);
       setMore(page.more);
+      setExtra(null);
       setLoading(false);
       // Logged once the person stops typing for a moment, so "c", "ca", "cat" count as one search.
       if (term) logTimer = setTimeout(() => track("search_performed", { query: term, results: page.count ?? page.clips.length, mode }), 1200);
+      if (words.length && page.clips.length < FEW) {
+        try {
+          const found = await fetchExtra(words, page.clips);
+          if (!cancel) setExtra(found);
+        } catch (err) {
+          console.warn("Loading other clips failed:", err);
+        }
+      }
     }, term ? 350 : 0);
     return () => {
       cancel = true;
@@ -229,8 +252,9 @@ export function Library() {
     return () => window.removeEventListener("keydown", onKey);
   }, []);
 
-  function startUpload() {
-    track("upload_clicked", { signed_in: Boolean(account) });
+  function startUpload(source = "button", hashtags = "") {
+    track("upload_clicked", { signed_in: Boolean(account), source });
+    draftTagsRef.current = hashtags;
     if (!supabase || !account) return setSignIn("");
     pickRef.current?.click();
   }
@@ -241,7 +265,7 @@ export function Library() {
     if (!file) return;
     try {
       const measured = await measureVideo(file);
-      setDraft({ file, url: measured.url, duration: measured.duration });
+      setDraft({ file, url: measured.url, duration: measured.duration, hashtags: draftTagsRef.current });
       track("upload_started", { seconds: Math.round(measured.duration), mb: Math.round(file.size / 1e5) / 10 });
     } catch (err) {
       setSignIn(err.message || "This video could not be opened.");
@@ -290,6 +314,10 @@ export function Library() {
     setQuery("#" + tag);
     window.scrollTo({ top: 0, behavior: "smooth" });
   }
+  function openExtra() {
+    setQuery(extra.words.join(" "));
+    pageRef.current?.scrollTo({ top: 0 });
+  }
   const showSkeleton = !ready || (loading && clips.length === 0);
   const listContext = tagPage ? "hashtag" : searching ? "search" : "feed";
 
@@ -298,7 +326,7 @@ export function Library() {
       <TopBar
         account={account}
         onSignIn={() => setSignIn("")}
-        onUpload={startUpload}
+        onUpload={() => startUpload()}
         onNickname={(userId, nickname) => setClips((current) => current.map((clip) => (
           clip.userId === userId ? { ...clip, author: { ...(clip.author || {}), nickname } } : clip
         )))}
@@ -323,28 +351,34 @@ export function Library() {
         )}
         <div className={"lib-grid" + (loading && clips.length > 0 ? " refreshing" : "")} aria-busy={loading}>
           {showSkeleton && Array.from({ length: SKELETONS }, (_, index) => <SkeletonCard key={index} />)}
-          {!showSkeleton && !loading && clips.length === 0 && (
-            <p className="lib-none">{searching ? "Nothing matches “" + query.trim() + "”." : "No clips yet. Be the first to upload one."}</p>
+          {!showSkeleton && !loading && clips.length === 0 && !searching && (
+            <p className="lib-none">No clips yet. Be the first to upload one.</p>
           )}
           {!showSkeleton && !loading && clips.length === 0 && searching && (
-            <ModelRequest search={query.trim()} userId={account?.id} />
+            <EmptySearch
+              search={query.trim()}
+              onUpload={() => startUpload("empty_search", wordsOf(query).map((word) => "#" + word.replace(/^#/, "")).join(" ").slice(0, 120))}
+            />
           )}
           {!showSkeleton && clips.map((clip) => <ClipCard key={clip.path} clip={clip} onTag={openTag} context={listContext} />)}
           {!showSkeleton && loadingMore && Array.from({ length: 4 }, (_, index) => <SkeletonCard key={"more" + index} />)}
         </div>
+        {extra && searching && !loading && (
+          <ExtraClips search={query.trim()} results={clips.length} words={extra.words} clips={extra.clips} onTag={openTag} onMore={openExtra} />
+        )}
         {more && !loading && <div ref={endRef} className="lib-end" aria-hidden="true" />}
       </main>
 
       <input ref={pickRef} type="file" accept="video/*" hidden onChange={onPick} />
-      <button className="lib-upload" type="button" onClick={startUpload} aria-label="Add clip">
+      <button className="lib-upload" type="button" onClick={() => startUpload()} aria-label="Add clip">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V6" /><path d="m6.5 11.5 5.5-5.5 5.5 5.5" /></svg>
         <span>Add clip</span>
       </button>
 
       {draft && (
-        <TrimSheet file={draft.file} url={draft.url} duration={draft.duration} onClose={closeDraft} onSend={upload} />
+        <TrimSheet file={draft.file} url={draft.url} duration={draft.duration} initialHashtags={draft.hashtags} onClose={closeDraft} onSend={upload} />
       )}
-      {signIn !== null && <SignInSheet message={signIn} onClose={() => setSignIn(null)} />}
+      {signIn !== null && <SignInSheet message={signIn} returnTo={searching ? window.location.origin + "/?q=" + encodeURIComponent(query.trim()) : undefined} onClose={() => setSignIn(null)} />}
     </div>
   );
 }
@@ -445,8 +479,55 @@ const playback = (() => {
   };
 })();
 
+// The row under a search that found little. Folded at first, so it does not compete with the block above it.
+// words: the shortened search these clips come from; empty = simply the newest clips.
+function ExtraClips({ search, results, words, clips, onTag, onMore }) {
+  const [open, setOpen] = useState(false);
+  const name = words.join(" ");
+
+  const details = { query: search, results, extra: name || "newest" };
+
+  // Logged once the person stops typing for a moment, like search_performed.
+  useEffect(() => {
+    const timer = setTimeout(() => track("extra_shown", details), 1200);
+    return () => clearTimeout(timer);
+  }, [search]);
+
+  function toggle() {
+    track(open ? "extra_closed" : "extra_opened", details);
+    setOpen(!open);
+  }
+
+  function more() {
+    track("extra_more_clicked", details);
+    onMore();
+  }
+
+  return (
+    <section className="lib-extra">
+      <button className="lib-extra-toggle" type="button" onClick={toggle} aria-expanded={open}>
+        <span>{name ? "Ещё клипы: " + name : "Свежие клипы"}</span>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9.5 6 6 6-6" /></svg>
+      </button>
+      {open && (
+        <>
+          <div className="lib-grid">
+            {clips.map((clip) => <ClipCard key={clip.path} clip={clip} onTag={onTag} context="extra" />)}
+          </div>
+          {clips.length === EXTRA && (
+            <button className="lib-extra-more" type="button" onClick={more}>
+              <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5" /><path d="m20 20-4.2-4.2" /></svg>
+              <span>{name ? "Больше клипов: " + name : "Смотреть все клипы"}</span>
+            </button>
+          )}
+        </>
+      )}
+    </section>
+  );
+}
+
 // One tile: shows its first frame, plays silently when it is the chosen one; the corner button turns its sound on and off.
-// context: where the card was seen ("feed" | "search" | "hashtag"), sent with downloads and plays.
+// context: where the card was seen ("feed" | "search" | "hashtag" | "extra" = the row under a poor search), sent with downloads and plays.
 function ClipCard({ clip, onTag, context = "feed" }) {
   const [loaded, setLoaded] = useState(false);
   const [loud, setLoud] = useState(false);

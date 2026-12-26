@@ -7,8 +7,6 @@ import { track } from "./analytics.js";
 export const SITE_URL = "https://www.nurlax.xyz";
 
 // Watch page on this site (for links inside the app).
-export const TELEGRAM_URL = "https://t.me/+TLvXD9rJTKNkNDJi";
-
 export function watchHref(path) {
   return "/?v=" + encodeURIComponent(path);
 }
