@@ -9,10 +9,11 @@ import { track } from "./analytics.js";
 import { AccountMenu, nicknameOf } from "./AccountMenu.jsx";
 import { MAX_CLIP_SECONDS, TrimSheet, measureVideo } from "./TrimSheet.jsx";
 import { /* extractAudio, */ ingestClip, searchApiEnabled /* , searchClips */ } from "./searchApi.js";
+import { countClip, countText } from "./stats.js";
 import { useAccount } from "./useAccount.js";
 import { SignInSheet } from "./SignInSheet.jsx";
 import { EmptySearch } from "./EmptySearch.jsx";
-import { DownloadButton, IN_APP_IOS, ShareButton } from "./share.jsx";
+import { DownloadButton, IN_APP_IOS, LIBRARY_ACCOUNT, ShareButton, authorHref } from "./share.jsx";
 
 const SKELETONS = 12;
 
@@ -31,13 +32,15 @@ function wordsOf(query) {
 }
 
 // One page of clips, newest first, with the total count (first page only) and authors filled in.
-async function fetchClips(words, from, size = PAGE) {
+// author: only this user's clips.
+export async function fetchClips(words, from, size = PAGE, author = "") {
   let request = supabase
     .from("videos")
     .select("title, path, user_id, tags", from === 0 && size === PAGE ? { count: "exact" } : undefined)
     .order("created_at", { ascending: false })
     .order("path", { ascending: true }) // tie-break: bulk uploads share timestamps, pages must not overlap
     .range(from, from + size - 1);
+  if (author) request = request.eq("user_id", author);
   // Every word must match: "#word" → a hashtag starting with it; "word" → such a hashtag or a title containing it.
   // tags_text = " tag1 tag2" (supabase/tags_search.sql), so "% word%" is the start of any hashtag.
   for (const word of words) {
@@ -466,6 +469,7 @@ const playback = (() => {
     sound(video, on) {
       if (on) {
         if (video.dataset.clip) track("clip_viewed", { clip: video.dataset.clip, source: "library_sound", context: video.dataset.context });
+        if (video.dataset.clip) countClip(video.dataset.clip, "view");
         seen.forEach((_, other) => { if (other !== video) other.muted = true; });
         video.currentTime = 0;
         video.muted = false;
@@ -516,8 +520,9 @@ function ExtraClips({ search, results, words, clips, onTag, onMore }) {
 }
 
 // One tile: shows its first frame, plays silently when it is the chosen one; the corner button turns its sound on and off.
-// context: where the card was seen ("feed" | "search" | "hashtag" | "extra" = the row under a poor search), sent with downloads and plays.
-function ClipCard({ clip, onTag, context = "feed" }) {
+// context: where the card was seen ("feed" | "search" | "hashtag" | "extra" = the row under a poor search | "author"), sent with downloads and plays.
+// stats: { views, downloads } to show under the clip (author page only); zeros: show them even when they are 0.
+export function ClipCard({ clip, onTag, context = "feed", stats = null, zeros = false, showAuthor = true }) {
   const [loaded, setLoaded] = useState(false);
   const [loud, setLoud] = useState(false);
   const [near, setNear] = useState(false);
@@ -555,7 +560,8 @@ function ClipCard({ clip, onTag, context = "feed" }) {
     if (video) playback.sound(video, video.muted);
   }
 
-  // const nickname = clip.author?.nickname || "";
+  const numbers = stats ? [["view", stats.views], ["download", stats.downloads]].filter(([, number]) => zeros || number > 0) : [];
+  const nickname = showAuthor && clip.userId !== LIBRARY_ACCOUNT ? clip.author?.nickname : "";
 
   return (
     <article className="clip">
@@ -598,12 +604,12 @@ function ClipCard({ clip, onTag, context = "feed" }) {
           ))}
         </p>
       </div>
-      {/* Author nicknames are hidden for now. */}
-      {/* <div className="clip-meta">
-        <span className="clip-author">
-          <span>{nickname}</span>
-        </span>
-      </div> */}
+      {nickname && (
+        <div className="clip-meta">
+          <a className="clip-author" href={authorHref(clip.userId)}><span>{nickname}</span></a>
+        </div>
+      )}
+      {numbers.length > 0 && <p className="clip-stats">{numbers.map(([word, number]) => countText(number, word)).join(" · ")}</p>}
       <div className="clip-buttons">
         <DownloadButton path={clip.path} title={clip.name} tags={clip.tags} label context={{ source: context }} />
         <ShareButton path={clip.path} title={clip.name} label />

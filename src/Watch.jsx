@@ -7,7 +7,8 @@ import { mediaUrl } from "./media.js";
 import { track } from "./analytics.js";
 import { SearchBox, TopBar } from "./Library.jsx";
 import { Player } from "./Player.jsx";
-import { DownloadButton, ShareButton } from "./share.jsx";
+import { DownloadButton, LIBRARY_ACCOUNT, ShareButton, authorHref } from "./share.jsx";
+import { countClip } from "./stats.js";
 import { useAccount } from "./useAccount.js";
 import { SignInSheet } from "./SignInSheet.jsx";
 
@@ -20,9 +21,11 @@ export function Watch({ path }) {
   const [signIn, setSignIn] = useState(null);
   const [query, setQuery] = useState("");
   const url = mediaUrl(path);
+  const authorId = path.split("/")[0];
 
   useEffect(() => {
     track("clip_viewed", { clip: path, source: "watch" });
+    countClip(path, "view");
     if (!supabase) return;
     supabase.rpc("clip_by_path", { clip_path: path }).then(({ data, error }) => {
       if (error) console.warn("clip_by_path failed (was supabase/watch.sql run?):", error.message);
@@ -58,7 +61,9 @@ export function Watch({ path }) {
             {info ? (
               <>
                 <h1 className="watch-title">{info.title}</h1>
-                {info.nickname && <span className="clip-author">{info.nickname}</span>}
+                {info.nickname && (authorId === LIBRARY_ACCOUNT
+                  ? <span className="clip-author">{info.nickname}</span>
+                  : <a className="clip-author" href={authorHref(authorId)}>{info.nickname}</a>)}
               </>
             ) : (
               <>

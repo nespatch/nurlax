@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { mediaUrl } from "./media.js";
 import { track } from "./analytics.js";
+import { countClip } from "./stats.js";
 
 // Public address of the site: shared links always point here, even when shared from localhost or a preview build.
 export const SITE_URL = "https://www.nurlax.xyz";
@@ -9,6 +10,19 @@ export const SITE_URL = "https://www.nurlax.xyz";
 // Watch page on this site (for links inside the app).
 export function watchHref(path) {
   return "/?v=" + encodeURIComponent(path);
+}
+
+// The account the library was filled from. Its clips were shot by other people, so they are not signed with its name.
+export const LIBRARY_ACCOUNT = "1e707ede-18cc-4933-a1a9-21c78bd5888a";
+
+// Author page on this site.
+export function authorHref(userId) {
+  return "/?u=" + userId;
+}
+
+export function authorFromUrl() {
+  const id = new URLSearchParams(window.location.search).get("u") || "";
+  return /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(id) ? id.toLowerCase() : "";
 }
 
 // Watch-page link for sharing: always on the public domain.
@@ -144,6 +158,7 @@ export function DownloadButton({ path, title, tags = [], label = false, classNam
       return;
     }
     track("clip_downloaded", details);
+    countClip(path, "download");
   }
 
   return (

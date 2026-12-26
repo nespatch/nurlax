@@ -1775,6 +1775,20 @@ button, input { font: inherit; color: inherit; }
   font-size: 36px;
   font-weight: 500;
 }
+.author-head { display: flex; align-items: center; gap: 14px; margin: 20px 0 16px; }
+.author-head .avatar { flex: none; border-radius: 50%; object-fit: cover; }
+.author-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+.author-text h1 { margin: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 22px; font-weight: 700; letter-spacing: -0.02em; }
+.author-text span { color: var(--lib-dim); font-size: 14px; }
+.author-head .pill { flex: none; }
+.author-stats { display: grid; grid-template-columns: 1fr 1fr; max-width: 420px; gap: 8px; margin: 0 0 24px; }
+.author-stats div { display: flex; flex-direction: column-reverse; gap: 2px; padding: 12px 14px; border-radius: 8px; background: var(--lib-field); }
+.author-stats dt { color: var(--lib-dim); font-size: 13px; }
+.author-stats dd { margin: 0; font-size: 24px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.author-more { display: block; min-height: 44px; margin: 24px auto 0; padding: 0 24px; border: 0; border-radius: 6px; background: var(--lib-field); color: var(--lib-text); font: inherit; font-weight: 600; cursor: pointer; }
+.clip-stats { margin: 4px 0 8px; color: var(--lib-dim); font-size: 12px; font-variant-numeric: tabular-nums; }
+a.clip-author { text-decoration: none; }
+a.clip-author:hover { text-decoration: underline; }
 .tag-head-text { min-width: 0; display: flex; flex-direction: column; gap: 4px; }
 .tag-head h2 { margin: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 24px; font-weight: 700; letter-spacing: -0.02em; }
 .tag-head-text span { color: var(--lib-dim); font-size: 14px; font-variant-numeric: tabular-nums; }
@@ -2000,6 +2014,38 @@ button, input { font: inherit; color: inherit; }
 .lib .account-nick input:focus { border-color: var(--accent); }
 .lib .account-nick button { border-radius: var(--r); background: #fff; color: #111; }
 .lib .account-out { border-radius: 0 0 4px 4px; }
+.account-page { display: flex; align-items: center; gap: 8px; color: inherit; font-size: 14px; font-weight: 600; text-decoration: none; }
+.account-page:hover { text-decoration: underline; }
+.account-page svg { width: 18px; height: 18px; }
+.account-page svg, .sign-in svg { fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.sign-in svg, .account-shade { display: none; }
+
+/* Phones: a round profile button and a sheet from the bottom, in reach of the thumb */
+@media (max-width: 639px) {
+  .lib .sign-in, .lib .account-button { width: 44px; height: 44px; display: grid; place-items: center; padding: 0; border: 0; border-radius: 50%; }
+  .lib .account { margin: 0; }
+  .lib .account, .lib .sign-in { margin-right: -5px; }
+  .lib .sign-in span { display: none; }
+  .lib .sign-in svg { display: block; box-sizing: border-box; width: 34px; height: 34px; padding: 6px; border-radius: 50%; background: var(--lib-field); }
+  .lib .account-button .avatar { width: 34px !important; height: 34px !important; }
+  .lib .sign-in:active, .lib .account-button:active { opacity: 0.6; }
+  .lib-top:has(.account-menu) { z-index: 40; }
+  .account-shade { display: block; position: fixed; inset: 0; z-index: 69; background: rgba(0, 0, 0, 0.6); animation: account-fade 0.18s ease-out; }
+  .lib .account-menu { position: fixed; inset: auto 0 0 0; width: auto; box-sizing: border-box; gap: 4px; padding: 26px 16px calc(12px + env(safe-area-inset-bottom)); border: 0; border-radius: 18px 18px 0 0; touch-action: none; animation: account-rise 0.22s ease-out; }
+  .lib .account-menu::before { content: ""; position: absolute; top: 9px; left: 50%; width: 38px; height: 4px; margin-left: -19px; border-radius: 2px; background: #48484d; }
+  .account-who { gap: 12px; padding-bottom: 12px; }
+  .account-who strong { font-size: 17px; }
+  .account-who small { font-size: 13px; }
+  .account-page, .lib .account-out { min-height: 52px; height: auto; margin: 0; padding: 0; gap: 14px; border: 0; border-radius: 0; font-size: 16px; font-weight: 500; }
+  .account-page svg, .account-out svg { width: 22px; height: 22px; }
+  .account-nick { gap: 8px; padding: 8px 0; }
+  .account-nick label { font-size: 13px; }
+  .account-nick input { height: 46px; font-size: 16px; } /* 16px: iOS does not zoom in on focus */
+  .account-nick button { height: 46px; padding: 0 18px; font-size: 15px; }
+}
+@keyframes account-rise { from { transform: translateY(100%); } }
+@keyframes account-fade { from { opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .account-shade, .lib .account-menu { animation: none; } }
 
 /* Wider screens: search moves into the header row, upload moves into the header, more columns */
 @media (min-width: 640px) {

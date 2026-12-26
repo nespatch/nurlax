@@ -5,7 +5,8 @@ import { createRoot } from "react-dom/client";
 // import App from "./App.jsx";
 import { Library } from "./Library.jsx";
 import { Watch } from "./Watch.jsx";
-import { takeShareMark, watchPathFromUrl } from "./share.jsx";
+import { Author } from "./Author.jsx";
+import { authorFromUrl, takeShareMark, watchPathFromUrl } from "./share.jsx";
 import "./index.css";
 import { initAnalytics, setCameFrom, track } from "./analytics.js";
 
@@ -13,10 +14,11 @@ initAnalytics();
 if (takeShareMark()) setCameFrom("share");
 
 const watchPath = watchPathFromUrl();
-track("site_visited", { page: watchPath ? "watch" : "library" });
+const authorId = authorFromUrl();
+track("site_visited", { page: watchPath ? "watch" : authorId ? "author" : "library" });
 
 createRoot(document.getElementById("root")).render(
   <StrictMode>
-    {watchPath ? <Watch path={watchPath} /> : <Library />}
+    {watchPath ? <Watch path={watchPath} /> : authorId ? <Author id={authorId} /> : <Library />}
   </StrictMode>,
 );
