@@ -5,6 +5,7 @@ import "@fontsource/inter/600.css";
 import { supabase } from "./supabase.js";
 import { mediaUrl } from "./media.js";
 import { track } from "./analytics.js";
+import { BottomBar } from "./BottomBar.jsx";
 import { SearchBox, TopBar } from "./Library.jsx";
 import { Player } from "./Player.jsx";
 import { DownloadButton, LIBRARY_ACCOUNT, ShareButton, authorHref } from "./share.jsx";
@@ -81,6 +82,7 @@ export function Watch({ path }) {
         </div>
         <a className="watch-more" href="/">More moments</a>
       </main>
+      <BottomBar account={account} />
       {signIn !== null && <SignInSheet message={signIn} onClose={() => setSignIn(null)} />}
     </div>
   );

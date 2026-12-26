@@ -20,8 +20,10 @@ export function authorHref(userId) {
   return "/?u=" + userId;
 }
 
+// The id from /?u=<user id>, or "me".
 export function authorFromUrl() {
   const id = new URLSearchParams(window.location.search).get("u") || "";
+  if (id === "me") return id;
   return /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(id) ? id.toLowerCase() : "";
 }
 

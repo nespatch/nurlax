@@ -2018,10 +2018,20 @@ a.clip-author:hover { text-decoration: underline; }
 .account-page:hover { text-decoration: underline; }
 .account-page svg { width: 18px; height: 18px; }
 .account-page svg, .sign-in svg { fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
-.sign-in svg, .account-shade { display: none; }
+.sign-in svg, .account-shade, .bottom-bar { display: none; }
 
-/* Phones: a round profile button and a sheet from the bottom, in reach of the thumb */
+/* Phones: Home and Profile in a bar at the bottom; the account sheet opens from one's own page */
 @media (max-width: 639px) {
+  .bottom-bar { position: fixed; inset: auto 0 0 0; z-index: 30; display: grid; grid-template-columns: 1fr 1fr; padding-bottom: env(safe-area-inset-bottom); border-top: 1px solid var(--lib-line); background: var(--lib-bar); }
+  .bottom-bar a { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px; height: 54px; color: var(--lib-dim); font-size: 11px; font-weight: 500; text-decoration: none; }
+  .bottom-bar a.active { color: var(--lib-text); }
+  .bottom-bar a:active { opacity: 0.6; }
+  .bottom-bar svg { width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+  .bottom-bar a.active svg { fill: currentColor; }
+  .lib .lib-upload { bottom: calc(68px + env(safe-area-inset-bottom)); }
+  .lib .lib-main { padding-bottom: calc(140px + env(safe-area-inset-bottom)); }
+  .lib .watch { padding-bottom: calc(100px + env(safe-area-inset-bottom)); }
+  .lib:not(.own-page) .lib-top-actions { display: none; }
   .lib .sign-in, .lib .account-button { width: 44px; height: 44px; display: grid; place-items: center; padding: 0; border: 0; border-radius: 50%; }
   .lib .account { margin: 0; }
   .lib .account, .lib .sign-in { margin-right: -5px; }

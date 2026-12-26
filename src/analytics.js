@@ -5,12 +5,13 @@
 //   search_performed  { query, results, mode: "keywords" }
 //   hashtag_clicked   { tag }
 //   extra_shown → extra_more_clicked   the row of other clips under a poor search
-//                     { query, results, extra }   what was typed, how many clips it found, what the row shows ("bmw m5" | "newest")
+//                     { query, results, extra }   what was typed, how many clips it found, what the row shows ("bmw m5" | "feed")
 //   clip_viewed       { clip, source: "library_sound", context: "feed" | "search" | "hashtag" | "extra" | "author" }   sound turned on
 //   clip_downloaded   { clip, title, tags: [...], url, source: "feed" | "search" | "hashtag" | "extra" | "author" | "watch" }   extra = the row under a search that found little
 //   clip_download_inapp { same as clip_downloaded }   Download tapped inside TikTok/Instagram on iPhone (sent to Safari instead)
 //   upload_clicked    { signed_in, source: "button" | "empty_search" }   →   upload_started { seconds, mb }   →   clip_uploaded { clip, seconds, tags }
 //   signed_in / signed_out
+//   tab_clicked       { tab: "home" | "profile", signed_in }   the bar at the bottom on phones
 //   author_link_copied { author, own }   "Copy link" on an author page; own = the author did it
 //   clip_shared       { clip, via: "system" | "copy" }
 // Visits from a Share link: every event of that session also carries came_from: "share".

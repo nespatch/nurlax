@@ -2,11 +2,21 @@ import { useEffect, useRef, useState } from "react";
 import { supabase } from "./supabase.js";
 import { track } from "./analytics.js";
 import { Avatar } from "./AccountMenu.jsx";
+import { BottomBar } from "./BottomBar.jsx";
 import { ClipCard, SearchBox, TopBar, fetchClips } from "./Library.jsx";
 import { SITE_URL, authorHref } from "./share.jsx";
 import { SignInSheet } from "./SignInSheet.jsx";
 import { authorStats, clipStats, countText } from "./stats.js";
 import { useAccount } from "./useAccount.js";
+
+// /?u=me: where sign-in from the Profile tab returns to. Opens the person's own page.
+export function MyPage() {
+  const { account, ready } = useAccount();
+  useEffect(() => {
+    if (ready) window.location.replace(account ? authorHref(account.id) : "/");
+  }, [account, ready]);
+  return <div className="lib" />;
+}
 
 // Author page (/?u=<user id>): who it is, total views and downloads, and all their clips.
 export function Author({ id }) {
@@ -86,7 +96,7 @@ export function Author({ id }) {
   const message = failed ? "This page could not be loaded. Try again." : author === null ? "There is no such author." : "";
 
   return (
-    <div className="lib">
+    <div className={"lib" + (own ? " own-page" : "")}>
       <TopBar account={account} onSignIn={() => setSignIn("")} onNickname={(userId, nickname) => { if (userId === id) setAuthor((current) => ({ ...current, nickname })); }}>
         <SearchBox value={query} onChange={setQuery} onSubmit={search} />
       </TopBar>
@@ -116,6 +126,7 @@ export function Author({ id }) {
           </>
         )}
       </main>
+      <BottomBar account={account} active={own ? "profile" : ""} />
       {signIn !== null && <SignInSheet message={signIn} onClose={() => setSignIn(null)} />}
     </div>
   );

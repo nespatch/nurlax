@@ -12,6 +12,7 @@ import { /* extractAudio, */ ingestClip, searchApiEnabled /* , searchClips */ } 
 import { countClip, countText } from "./stats.js";
 import { useAccount } from "./useAccount.js";
 import { SignInSheet } from "./SignInSheet.jsx";
+import { BottomBar } from "./BottomBar.jsx";
 import { EmptySearch } from "./EmptySearch.jsx";
 import { DownloadButton, IN_APP_IOS, LIBRARY_ACCOUNT, ShareButton, authorHref } from "./share.jsx";
 
@@ -29,6 +30,44 @@ const EXTRA = 8; // clips in that row
 function wordsOf(query) {
   const term = query.trim().replace(/[%_]/g, "");
   return [...new Set((term.toLowerCase().match(/#?[\p{L}\p{N}_-]+/gu) || []))].slice(0, 5);
+}
+
+// The main feed is newest first, but every day it starts from another place: the clips that were on top go down,
+// and after the last clip it goes on from the first. Neighbours stay together, so shots of one car are not split.
+let feedStart = null; // { total, start }, a promise: the same for as long as the page is open
+
+function startOfFeed() {
+  feedStart ||= supabase.from("videos").select("path", { count: "exact", head: true }).then(({ count, error }) => {
+    if (error) feedStart = null; // try again next time
+    const total = count || 0;
+    const day = Math.floor(Date.now() / 86400000);
+    // Steps of 0.618 of the list (golden ratio) never land near the places of the last days.
+    return { total, start: Math.floor(((day * 0.618034) % 1) * total) };
+  });
+  return feedStart;
+}
+
+// One page of the main feed.
+async function fetchFeed(from, size = PAGE) {
+  const { total, start } = await startOfFeed();
+  if (!total) return fetchClips([], from, size);
+  const take = Math.min(size, total - from);
+  if (take <= 0) return { clips: [], count: total, more: false };
+  const at = (start + from) % total;
+  const first = Math.min(take, total - at);
+  const parts = await Promise.all([fetchClips([], at, first), first < take ? fetchClips([], 0, take - first) : { clips: [] }]);
+  return { clips: parts.flatMap((part) => part.clips), count: total, more: from + take < total };
+}
+
+// Rows of videos → clips with their authors.
+async function withAuthors(rows) {
+  const ids = [...new Set(rows.map((item) => item.user_id).filter(Boolean))];
+  const authors = {};
+  if (ids.length) {
+    const { data: people } = await supabase.from("profiles").select("id, nickname, avatar_url").in("id", ids);
+    (people || []).forEach((person) => { authors[person.id] = { nickname: person.nickname, avatar: person.avatar_url }; });
+  }
+  return rows.map((item) => clipFrom(item.path, item.title, authors[item.user_id] || null, item.user_id, item.tags));
 }
 
 // One page of clips, newest first, with the total count (first page only) and authors filled in.
@@ -52,18 +91,12 @@ export async function fetchClips(words, from, size = PAGE, author = "") {
   }
   const { data, count, error } = await request;
   if (error) throw error;
-  const ids = [...new Set((data || []).map((item) => item.user_id).filter(Boolean))];
-  const authors = {};
-  if (ids.length) {
-    const { data: people } = await supabase.from("profiles").select("id, nickname, avatar_url").in("id", ids);
-    (people || []).forEach((person) => { authors[person.id] = { nickname: person.nickname, avatar: person.avatar_url }; });
-  }
-  const clips = (data || []).map((item) => clipFrom(item.path, item.title, authors[item.user_id] || null, item.user_id, item.tags));
+  const clips = await withAuthors(data || []);
   return { clips, count: count ?? null, more: (data || []).length === size };
 }
 
 // Clips for the row under a search that found little: the same search with words dropped from the end
-// ("bmw m5 f90" → "bmw m5" → "bmw"), then from the start, then simply the newest clips (words: []).
+// ("bmw m5 f90" → "bmw m5" → "bmw"), then from the start, then simply the main feed (words: []).
 async function fetchExtra(words, found) {
   const shown = new Set(found.map((clip) => clip.path));
   const attempts = [];
@@ -71,7 +104,7 @@ async function fetchExtra(words, found) {
   for (let start = 1; start < words.length; start += 1) attempts.push(words.slice(start));
   attempts.push([]);
   for (const attempt of attempts) {
-    const page = await fetchClips(attempt, 0, EXTRA + shown.size);
+    const page = attempt.length ? await fetchClips(attempt, 0, EXTRA + shown.size) : await fetchFeed(0, EXTRA + shown.size);
     const clips = page.clips.filter((clip) => !shown.has(clip.path)).slice(0, EXTRA);
     if (clips.length) return { words: attempt, clips };
   }
@@ -159,7 +192,7 @@ export function Library() {
   const pickRef = useRef(null);
   const draftTagsRef = useRef(""); // hashtags to start the next upload with
 
-  // Search (debounced): by meaning through the Worker when there is a query, newest first otherwise.
+  // Search (debounced) when there is a query, the main feed otherwise.
   useEffect(() => {
     if (!ready) return undefined;
     if (!supabase) {
@@ -181,7 +214,7 @@ export function Library() {
       listRef.current = { words, id, busy: false };
       let page;
       try {
-        page = await fetchClips(words, 0);
+        page = words.length ? await fetchClips(words, 0) : await fetchFeed(0);
       } catch (err) {
         console.warn("Loading clips failed:", err);
         page = { clips: [], count: 0, more: false };
@@ -218,7 +251,7 @@ export function Library() {
     list.busy = true;
     setLoadingMore(true);
     try {
-      const page = await fetchClips(list.words, clips.length);
+      const page = list.words.length ? await fetchClips(list.words, clips.length) : await fetchFeed(clips.length);
       if (listRef.current.id !== list.id) return; // the search changed meanwhile
       track("feed_scrolled", { page: Math.round(clips.length / PAGE) + 1, search: list.words.length > 0 });
       setClips((current) => {
@@ -377,6 +410,7 @@ export function Library() {
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V6" /><path d="m6.5 11.5 5.5-5.5 5.5 5.5" /></svg>
         <span>Add clip</span>
       </button>
+      <BottomBar account={account} active="home" onHome={() => { setQuery(""); window.history.replaceState(null, "", "/"); pageRef.current?.scrollTo({ top: 0, behavior: "smooth" }); }} />
 
       {draft && (
         <TrimSheet file={draft.file} url={draft.url} duration={draft.duration} initialHashtags={draft.hashtags} onClose={closeDraft} onSend={upload} />
@@ -484,11 +518,11 @@ const playback = (() => {
 })();
 
 // The row under a search that found little.
-// words: the shortened search these clips come from; empty = simply the newest clips.
+// words: the shortened search these clips come from; empty = the main feed.
 function ExtraClips({ search, results, words, clips, onTag, onMore }) {
   const name = words.join(" ");
 
-  const details = { query: search, results, extra: name || "newest" };
+  const details = { query: search, results, extra: name || "feed" };
 
   // Logged once the person stops typing for a moment, like search_performed.
   useEffect(() => {
@@ -504,7 +538,7 @@ function ExtraClips({ search, results, words, clips, onTag, onMore }) {
   return (
     <section className="lib-extra">
       <div className="lib-head">
-        <h2>{name ? "Ещё клипы: " + name : "Свежие клипы"}</h2>
+        <h2>{name ? "Ещё клипы: " + name : "Другие клипы"}</h2>
       </div>
       <div className="lib-grid">
         {clips.map((clip) => <ClipCard key={clip.path} clip={clip} onTag={onTag} context="extra" />)}

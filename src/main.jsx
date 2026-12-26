@@ -5,7 +5,7 @@ import { createRoot } from "react-dom/client";
 // import App from "./App.jsx";
 import { Library } from "./Library.jsx";
 import { Watch } from "./Watch.jsx";
-import { Author } from "./Author.jsx";
+import { Author, MyPage } from "./Author.jsx";
 import { authorFromUrl, takeShareMark, watchPathFromUrl } from "./share.jsx";
 import "./index.css";
 import { initAnalytics, setCameFrom, track } from "./analytics.js";
@@ -19,6 +19,6 @@ track("site_visited", { page: watchPath ? "watch" : authorId ? "author" : "libra
 
 createRoot(document.getElementById("root")).render(
   <StrictMode>
-    {watchPath ? <Watch path={watchPath} /> : authorId ? <Author id={authorId} /> : <Library />}
+    {watchPath ? <Watch path={watchPath} /> : authorId === "me" ? <MyPage /> : authorId ? <Author id={authorId} /> : <Library />}
   </StrictMode>,
 );
