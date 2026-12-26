@@ -1835,20 +1835,13 @@ button, input { font: inherit; color: inherit; }
 
 .lib-none { grid-column: 1 / -1; margin: 64px 0; text-align: center; color: var(--lib-faint); font-size: 14px; }
 
-/* Empty search: upload the first clip or vote for it */
+/* Empty search: upload the first clip */
 .empty-search { grid-column: 1 / -1; justify-self: center; width: 100%; max-width: 380px; box-sizing: border-box; display: flex; flex-direction: column; gap: 10px; margin: 32px 0 48px; padding: 24px 18px; border: 1px solid var(--lib-border); border-radius: 8px; background: var(--lib-bar); text-align: center; }
 .empty-search h3 { margin: 0; font-size: 18px; font-weight: 600; color: var(--lib-text); overflow-wrap: anywhere; }
 .empty-search p { margin: 0 0 8px; color: var(--lib-dim); font-size: 14px; line-height: 1.5; }
-.empty-search p b { color: var(--lib-text); }
 .empty-search button { height: 44px; box-sizing: border-box; border: 1px solid transparent; border-radius: 6px; font: inherit; font-weight: 600; cursor: pointer; }
 .empty-search-upload { display: flex; align-items: center; justify-content: center; gap: 8px; background: var(--accent); color: #fff; }
 .empty-search-upload svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
-.empty-search .empty-search-want { background: none; color: var(--lib-dim); font-size: 14px; font-weight: 400; }
-.empty-search-want u { text-underline-offset: 3px; }
-.empty-search .empty-search-want:hover:not(:disabled) { color: var(--lib-text); }
-.empty-search button:disabled { opacity: 0.6; cursor: default; }
-.empty-search .empty-search-want:disabled { opacity: 1; color: var(--lib-text); }
-.empty-search-error { color: #ff6b6b; font-size: 13px; }
 .lib-empty { max-width: 420px; margin: 80px auto; padding: 0 16px; text-align: center; }
 .lib-empty h2 { margin: 0 0 10px; font-size: 22px; font-weight: 600; letter-spacing: -0.03em; }
 .lib-empty p { margin: 0 0 24px; color: var(--lib-dim); font-size: 14.5px; line-height: 1.5; }
