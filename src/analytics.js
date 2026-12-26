@@ -4,7 +4,7 @@
 //   feed_scrolled     { page, search }                     the next page of clips was loaded (how deep people scroll)
 //   search_performed  { query, results, mode: "keywords" }
 //   hashtag_clicked   { tag }
-//   extra_shown → extra_more_clicked   the row of other clips under a poor search (open at first); extra_closed / extra_opened = folded / unfolded again
+//   extra_shown → extra_more_clicked   the row of other clips under a poor search
 //                     { query, results, extra }   what was typed, how many clips it found, what the row shows ("bmw m5" | "newest")
 //   clip_viewed       { clip, source: "library_sound", context: "feed" | "search" | "hashtag" | "extra" }   sound turned on
 //   clip_downloaded   { clip, title, tags: [...], url, source: "feed" | "search" | "hashtag" | "extra" | "watch" }   extra = the row under a search that found little

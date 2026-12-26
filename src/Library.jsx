@@ -479,10 +479,9 @@ const playback = (() => {
   };
 })();
 
-// The row under a search that found little. Open at first; the header folds it.
+// The row under a search that found little.
 // words: the shortened search these clips come from; empty = simply the newest clips.
 function ExtraClips({ search, results, words, clips, onTag, onMore }) {
-  const [open, setOpen] = useState(true);
   const name = words.join(" ");
 
   const details = { query: search, results, extra: name || "newest" };
@@ -493,11 +492,6 @@ function ExtraClips({ search, results, words, clips, onTag, onMore }) {
     return () => clearTimeout(timer);
   }, [search]);
 
-  function toggle() {
-    track(open ? "extra_closed" : "extra_opened", details);
-    setOpen(!open);
-  }
-
   function more() {
     track("extra_more_clicked", details);
     onMore();
@@ -505,22 +499,17 @@ function ExtraClips({ search, results, words, clips, onTag, onMore }) {
 
   return (
     <section className="lib-extra">
-      <button className="lib-extra-toggle" type="button" onClick={toggle} aria-expanded={open}>
-        <span>{name ? "Ещё клипы: " + name : "Свежие клипы"}</span>
-        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9.5 6 6 6-6" /></svg>
-      </button>
-      {open && (
-        <>
-          <div className="lib-grid">
-            {clips.map((clip) => <ClipCard key={clip.path} clip={clip} onTag={onTag} context="extra" />)}
-          </div>
-          {clips.length === EXTRA && (
-            <button className="lib-extra-more" type="button" onClick={more}>
-              <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5" /><path d="m20 20-4.2-4.2" /></svg>
-              <span>{name ? "Больше клипов: " + name : "Смотреть все клипы"}</span>
-            </button>
-          )}
-        </>
+      <div className="lib-head">
+        <h2>{name ? "Ещё клипы: " + name : "Свежие клипы"}</h2>
+      </div>
+      <div className="lib-grid">
+        {clips.map((clip) => <ClipCard key={clip.path} clip={clip} onTag={onTag} context="extra" />)}
+      </div>
+      {clips.length === EXTRA && (
+        <button className="lib-extra-more" type="button" onClick={more}>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5" /><path d="m20 20-4.2-4.2" /></svg>
+          <span>{name ? "Больше клипов: " + name : "Смотреть все клипы"}</span>
+        </button>
       )}
     </section>
   );

@@ -2027,11 +2027,7 @@ button, input { font: inherit; color: inherit; }
   .lib-grid { grid-template-columns: repeat(6, minmax(0, 1fr)); }
 }
 .lib-extra { margin-top: 32px; }
-.lib-extra-toggle { display: flex; align-items: center; justify-content: space-between; gap: 12px; width: 100%; min-height: 48px; padding: 10px 14px; border: 0; border-radius: 8px; background: var(--lib-field); color: var(--lib-text); font: inherit; font-weight: 600; text-align: left; cursor: pointer; }
-.lib-extra-toggle span, .lib-extra-more span { min-width: 0; overflow-wrap: anywhere; }
-.lib-extra-toggle svg { flex: none; width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; transition: transform 0.15s; }
-.lib-extra-toggle[aria-expanded="true"] svg { transform: rotate(180deg); }
-.lib-extra .lib-grid { margin-top: 16px; }
+.lib-extra-more span { min-width: 0; overflow-wrap: anywhere; }
 .lib-extra-more { display: flex; flex-direction: column; align-items: center; gap: 10px; max-width: 100%; margin: 20px auto 0; padding: 10px 16px; border: 0; background: none; color: var(--lib-text); font: inherit; font-weight: 600; cursor: pointer; }
 .lib-extra-more svg { width: 26px; height: 26px; padding: 13px; border-radius: 50%; background: var(--accent); fill: none; stroke: #fff; stroke-width: 2.5; stroke-linecap: round; transition: transform 0.15s; }
 .lib-extra-more:hover svg { transform: scale(1.08); }
