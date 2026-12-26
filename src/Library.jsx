@@ -479,10 +479,10 @@ const playback = (() => {
   };
 })();
 
-// The row under a search that found little. Folded at first, so it does not compete with the block above it.
+// The row under a search that found little. Open at first; the header folds it.
 // words: the shortened search these clips come from; empty = simply the newest clips.
 function ExtraClips({ search, results, words, clips, onTag, onMore }) {
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(true);
   const name = words.join(" ");
 
   const details = { query: search, results, extra: name || "newest" };
