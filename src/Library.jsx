@@ -23,7 +23,8 @@ function clipFrom(path, title, author = null, userId = null, tags = []) {
 }
 
 const PAGE = 48;
-const FEW = 6; // a search with fewer clips than this gets a row of other clips under it
+const FEW = 50; // a search with fewer clips than this gets a row of other clips under it
+const INVITE = 12; // a search with fewer clips than this ends with an invitation to add your own
 const EXTRA = 8; // clips in that row
 
 // Keywords: letters/digits only, so they are safe inside the PostgREST filter. "#bmw" = hashtag only.
@@ -96,19 +97,26 @@ export async function fetchClips(words, from, size = PAGE, author = "") {
 }
 
 // Clips for the row under a search that found little: the same search with words dropped from the end
-// ("bmw m5 f90" → "bmw m5" → "bmw"), then from the start, then simply the main feed (words: []).
+// ("bmw m5 f90" → "bmw m5" → "bmw"), then from the start, then the main feed.
+// Each next search only tops the row up to EXTRA clips. words: the search they all come from; [] = the main feed or a mix.
 async function fetchExtra(words, found) {
   const shown = new Set(found.map((clip) => clip.path));
   const attempts = [];
   for (let end = words.length - 1; end > 0; end -= 1) attempts.push(words.slice(0, end));
   for (let start = 1; start < words.length; start += 1) attempts.push(words.slice(start));
   attempts.push([]);
+  const clips = [];
+  let from = null;
   for (const attempt of attempts) {
     const page = attempt.length ? await fetchClips(attempt, 0, EXTRA + shown.size) : await fetchFeed(0, EXTRA + shown.size);
-    const clips = page.clips.filter((clip) => !shown.has(clip.path)).slice(0, EXTRA);
-    if (clips.length) return { words: attempt, clips };
+    const fresh = page.clips.filter((clip) => !shown.has(clip.path)).slice(0, EXTRA - clips.length);
+    if (!fresh.length) continue;
+    from = from ? [] : attempt;
+    clips.push(...fresh);
+    fresh.forEach((clip) => shown.add(clip.path));
+    if (clips.length === EXTRA) break;
   }
-  return null;
+  return clips.length ? { words: from, clips } : null;
 }
 
 // Sticky header, one strict row: logo · search · upload · account.
@@ -227,7 +235,7 @@ export function Library() {
       setLoading(false);
       // Logged once the person stops typing for a moment, so "c", "ca", "cat" count as one search.
       if (term) logTimer = setTimeout(() => track("search_performed", { query: term, results: page.count ?? page.clips.length, mode }), 1200);
-      if (words.length && page.clips.length < FEW) {
+      if (words.length && (page.count ?? page.clips.length) < FEW) {
         try {
           const found = await fetchExtra(words, page.clips);
           if (!cancel) setExtra(found);
@@ -350,6 +358,10 @@ export function Library() {
     setQuery("#" + tag);
     window.scrollTo({ top: 0, behavior: "smooth" });
   }
+  // The words of the search as hashtags, to start an upload with.
+  function searchTags() {
+    return wordsOf(query).map((word) => "#" + word.replace(/^#/, "")).join(" ").slice(0, 120);
+  }
   function openExtra() {
     setQuery(extra.words.join(" "));
     pageRef.current?.scrollTo({ top: 0 });
@@ -393,14 +405,17 @@ export function Library() {
           {!showSkeleton && !loading && clips.length === 0 && searching && (
             <EmptySearch
               search={query.trim()}
-              onUpload={() => startUpload("empty_search", wordsOf(query).map((word) => "#" + word.replace(/^#/, "")).join(" ").slice(0, 120))}
+              onUpload={() => startUpload("empty_search", searchTags())}
             />
           )}
           {!showSkeleton && clips.map((clip) => <ClipCard key={clip.path} clip={clip} onTag={openTag} context={listContext} />)}
           {!showSkeleton && loadingMore && Array.from({ length: 4 }, (_, index) => <SkeletonCard key={"more" + index} />)}
+          {!loading && searching && clips.length > 0 && shown < INVITE && (
+            <EmptySearch search={query.trim()} results={shown} onUpload={() => startUpload("few_search", searchTags())} />
+          )}
         </div>
-        {extra && searching && !loading && (
-          <ExtraClips search={query.trim()} results={clips.length} words={extra.words} clips={extra.clips} onTag={openTag} onMore={openExtra} />
+        {extra && searching && !loading && !more && (
+          <ExtraClips search={query.trim()} results={shown} words={extra.words} clips={extra.clips.filter((item) => !clips.some((clip) => clip.path === item.path))} onTag={openTag} onMore={openExtra} />
         )}
         {more && !loading && <div ref={endRef} className="lib-end" aria-hidden="true" />}
       </main>
@@ -518,7 +533,7 @@ const playback = (() => {
 })();
 
 // The row under a search that found little.
-// words: the shortened search these clips come from; empty = the main feed.
+// words: the shortened search these clips come from; empty = the main feed or a mix.
 function ExtraClips({ search, results, words, clips, onTag, onMore }) {
   const name = words.join(" ");
 
