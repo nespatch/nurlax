@@ -128,7 +128,7 @@ export function TopBar({ account, onSignIn, onNickname, onUpload, children }) {
         <div className="lib-top-row">
           <a className="lib-brand" href="/">
             <img src="/logo-domain.png" alt="www.nurlax.xyz" width="155" height="22" />
-            <span className="lib-slogan">Clips for edits</span>
+            <span className="lib-slogan">BMW clips for edits</span>
           </a>
           {children}
           <div className="lib-top-actions">
