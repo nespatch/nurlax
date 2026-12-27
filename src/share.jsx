@@ -127,17 +127,17 @@ function OpenInBrowserHint({ path, onClose }) {
       await navigator.clipboard.writeText(url);
       setCopied(true);
     } catch {
-      window.prompt("Copy the link", url);
+      window.prompt("Скопируйте ссылку", url);
     }
   }
   return createPortal(
     <div className="inapp-hint" role="dialog" aria-modal="true" onClick={onClose}>
       <div className="inapp-hint-box" onClick={(e) => e.stopPropagation()}>
-        <b>Open in Safari to download</b>
-        <p>This app can't save videos. Tap <span className="inapp-dots">•••</span> in the top right corner and choose <b>Open in browser</b>, then tap Download again.</p>
-        <button type="button" className="inapp-hint-main" onClick={() => openInSafari(path)}>Open in Safari</button>
-        <button type="button" className="inapp-hint-alt" onClick={copy}>{copied ? "Link copied — paste it in Safari" : "Copy link"}</button>
-        <button type="button" className="inapp-hint-alt" onClick={onClose}>Close</button>
+        <b>Откройте в Safari, чтобы скачать</b>
+        <p>Это приложение не умеет сохранять видео. Нажмите <span className="inapp-dots">•••</span> в правом верхнем углу, выберите <b>Открыть в браузере</b> и снова нажмите кнопку скачивания.</p>
+        <button type="button" className="inapp-hint-main" onClick={() => openInSafari(path)}>Открыть в Safari</button>
+        <button type="button" className="inapp-hint-alt" onClick={copy}>{copied ? "Ссылка скопирована — вставьте её в Safari" : "Скопировать ссылку"}</button>
+        <button type="button" className="inapp-hint-alt" onClick={onClose}>Закрыть</button>
       </div>
     </div>,
     document.body
