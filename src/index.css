@@ -1554,6 +1554,11 @@ button, input { font: inherit; color: inherit; }
 .lib-brand img { width: auto; height: 22px; display: block; }
 .lib-slogan { color: var(--lib-dim); font-size: 12px; font-weight: 500; line-height: 14px; white-space: nowrap; }
 .lib-top-actions { display: flex; align-items: center; gap: 8px; margin-left: auto; }
+.lib-top .telegram { flex: none; margin: 0 0 0 auto; }
+.telegram-button { gap: 7px; width: auto; height: 30px; padding: 0 12px 0 8px; border-radius: var(--r); background: #0d7cba; color: #fff; font-size: 13px; font-weight: 600; text-decoration: none; }
+.telegram-button svg { width: 18px; height: 18px; }
+.telegram-button:hover { transform: none; }
+.lib-top .telegram + .lib-top-actions { margin-left: 0; }
 .lib-top-upload {
   display: none;
   align-items: center;
@@ -2042,6 +2047,7 @@ a.clip-author:hover { text-decoration: underline; }
   .lib .lib-main { padding-bottom: calc(140px + env(safe-area-inset-bottom)); }
   .lib .watch { padding-bottom: calc(100px + env(safe-area-inset-bottom)); }
   .lib:not(.own-page) .lib-top-actions { display: none; }
+  .telegram-button { height: 38px; font-size: 14px; }
   .lib .sign-in, .lib .account-button { width: 44px; height: 44px; display: grid; place-items: center; padding: 0; border: 0; border-radius: 50%; }
   .lib .account { margin: 0; }
   .lib .account, .lib .sign-in { margin-right: -5px; }
@@ -2062,6 +2068,10 @@ a.clip-author:hover { text-decoration: underline; }
   .account-nick label { font-size: 13px; }
   .account-nick input { height: 46px; font-size: 16px; } /* 16px: iOS does not zoom in on focus */
   .account-nick button { height: 46px; padding: 0 18px; font-size: 15px; }
+}
+@media (max-width: 389px) {
+  .own-page .telegram-button { padding: 0 10px; } /* no room for the label next to the account button */
+  .own-page .telegram-button span { display: none; }
 }
 @keyframes account-rise { from { transform: translateY(100%); } }
 @keyframes account-fade { from { opacity: 0; } }

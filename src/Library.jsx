@@ -13,9 +13,11 @@ import { countClip, countText } from "./stats.js";
 import { useAccount } from "./useAccount.js";
 import { SignInSheet } from "./SignInSheet.jsx";
 import { BottomBar } from "./BottomBar.jsx";
+import { TelegramLink } from "./TelegramLink.jsx";
 import { EmptySearch } from "./EmptySearch.jsx";
 import { DownloadButton, IN_APP_IOS, LIBRARY_ACCOUNT, ShareButton, StatIcon, authorHref } from "./share.jsx";
 
+const TELEGRAM_URL = "https://t.me/glooptoop";
 const SKELETONS = 12;
 let feedLogged = false; // feed_loaded is sent once per page load
 
@@ -132,6 +134,7 @@ export function TopBar({ account, onSignIn, onNickname, onUpload, children }) {
             <span className="lib-slogan">BMW clips for edits</span>
           </a>
           {children}
+          <TelegramLink href={TELEGRAM_URL} label="Telegram" />
           <div className="lib-top-actions">
             {onUpload && (
               <button className="lib-top-upload" type="button" onClick={onUpload}>
