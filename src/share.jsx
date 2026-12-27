@@ -144,6 +144,17 @@ function OpenInBrowserHint({ path, onClose }) {
   );
 }
 
+// Eye = views, arrow into a tray = downloads: the counters are clear without knowing the language.
+export function StatIcon({ kind }) {
+  return (
+    <svg className="stat-icon" viewBox="0 0 24 24" aria-hidden="true">
+      {kind === "view"
+        ? <><path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z" /><circle cx="12" cy="12" r="3" /></>
+        : <><path d="M12 4v11" /><path d="m7 10.5 5 5 5-5" /><path d="M4.5 19.5h15" /></>}
+    </svg>
+  );
+}
+
 // Download: the Worker serves the file as an attachment when the URL asks for it (?download=).
 export function DownloadButton({ path, title, tags = [], label = false, className = "", context = {} }) {
   const [hint, setHint] = useState(false);

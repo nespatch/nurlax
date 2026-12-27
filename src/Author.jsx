@@ -4,7 +4,7 @@ import { track } from "./analytics.js";
 import { Avatar } from "./AccountMenu.jsx";
 import { BottomBar } from "./BottomBar.jsx";
 import { ClipCard, SearchBox, TopBar, fetchClips } from "./Library.jsx";
-import { SITE_URL, authorHref } from "./share.jsx";
+import { SITE_URL, StatIcon, authorHref } from "./share.jsx";
 import { SignInSheet, useGoogleSignIn } from "./SignInSheet.jsx";
 import { authorStats, clipStats, countText } from "./stats.js";
 import { useAccount } from "./useAccount.js";
@@ -39,8 +39,8 @@ function GuestPage() {
           </div>
         </div>
         <dl className="author-stats">
-          <div><dt>Views</dt><dd>0</dd></div>
-          <div><dt>Downloads</dt><dd>0</dd></div>
+          <div><dt><StatIcon kind="view" />Views</dt><dd>0</dd></div>
+          <div><dt><StatIcon kind="download" />Downloads</dt><dd>0</dd></div>
         </dl>
         <div className="guest-sign-in">
           <p>Sign in to add clips and see how many views and downloads they get.</p>
@@ -127,7 +127,7 @@ export function Author({ id }) {
 
   // Visitors see only numbers above zero; the author sees everything.
   const own = account?.id === id;
-  const boxes = totals ? [["Views", totals.views], ["Downloads", totals.downloads]].filter(([, number]) => own || number > 0) : [];
+  const boxes = totals ? [["view", "Views", totals.views], ["download", "Downloads", totals.downloads]].filter(([, , number]) => own || number > 0) : [];
   const message = failed ? "This page could not be loaded. Try again." : author === null ? "There is no such author." : "";
 
   return (
@@ -148,7 +148,7 @@ export function Author({ id }) {
             </div>
             {boxes.length > 0 && (
               <dl className="author-stats">
-                {boxes.map(([label, number]) => <div key={label}><dt>{label}</dt><dd>{Number(number).toLocaleString("en-US")}</dd></div>)}
+                {boxes.map(([kind, label, number]) => <div key={kind}><dt><StatIcon kind={kind} />{label}</dt><dd>{Number(number).toLocaleString("en-US")}</dd></div>)}
               </dl>
             )}
             {!loading && clips.length === 0 && <p className="lib-none">No clips yet.</p>}

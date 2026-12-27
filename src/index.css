@@ -1783,7 +1783,7 @@ button, input { font: inherit; color: inherit; }
 .author-head .pill { flex: none; }
 .author-stats { display: grid; grid-template-columns: 1fr 1fr; max-width: 420px; gap: 8px; margin: 0 0 24px; }
 .author-stats div { display: flex; flex-direction: column-reverse; gap: 2px; padding: 12px 14px; border-radius: 8px; background: var(--lib-field); }
-.author-stats dt { color: var(--lib-dim); font-size: 13px; }
+.author-stats dt { display: flex; align-items: center; gap: 6px; color: var(--lib-dim); font-size: 13px; }
 .author-stats dd { margin: 0; font-size: 24px; font-weight: 700; font-variant-numeric: tabular-nums; }
 .guest-avatar { flex: none; display: grid; place-items: center; width: 72px; height: 72px; border-radius: 50%; background: var(--lib-field); color: var(--lib-dim); }
 .guest-avatar svg { width: 36px; height: 36px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
@@ -1793,7 +1793,10 @@ button, input { font: inherit; color: inherit; }
 .guest-sign-in button { min-height: 48px; border: 0; border-radius: 6px; background: var(--lib-text); color: var(--lib-bg); font: inherit; font-weight: 600; cursor: pointer; }
 .guest-sign-in button:disabled { opacity: 0.5; cursor: default; }
 .author-more { display: block; min-height: 44px; margin: 24px auto 0; padding: 0 24px; border: 0; border-radius: 6px; background: var(--lib-field); color: var(--lib-text); font: inherit; font-weight: 600; cursor: pointer; }
-.clip-stats { margin: 4px 0 8px; color: var(--lib-dim); font-size: 12px; font-variant-numeric: tabular-nums; }
+.stat-icon { flex: none; width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.clip-stats .stat-icon { width: 15px; height: 15px; }
+.clip-stats span { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
+.clip-stats { display: flex; flex-wrap: wrap; gap: 2px 10px; margin: 4px 0 8px; color: var(--lib-dim); font-size: 12px; font-variant-numeric: tabular-nums; }
 a.clip-author { text-decoration: none; }
 a.clip-author:hover { text-decoration: underline; }
 .tag-head-text { min-width: 0; display: flex; flex-direction: column; gap: 4px; }
@@ -2100,5 +2103,23 @@ a.clip-author:hover { text-decoration: underline; }
 @media (min-width: 640px) { .lib-main > .lib-grid:first-child { margin-top: 26px; } }
 
 /* Card footer: title and hashtags */
-.clip-foot { display: flex; align-items: flex-start; }
+.clip-foot { position: relative; display: flex; align-items: flex-start; }
 .clip-foot .clip-caption { flex: 1; min-width: 0; margin: 8px 0 0; }
+/* "… more" lies over the end of the second line; "less" goes under the full text */
+.clip-more {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  padding: 0 0 0 28px;
+  border: 0;
+  background: linear-gradient(to right, transparent, var(--lib-bg) 24px);
+  color: var(--lib-dim);
+  font: inherit;
+  font-size: 14px;
+  line-height: 20px;
+  cursor: pointer;
+}
+.clip-more:hover { color: var(--lib-text); }
+.clip-foot.open { flex-direction: column; }
+.clip-foot.open .clip-caption { display: block; overflow: visible; }
+.clip-foot.open .clip-more { position: static; padding: 4px 12px 4px 0; background: none; }

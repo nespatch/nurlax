@@ -14,7 +14,7 @@ import { useAccount } from "./useAccount.js";
 import { SignInSheet } from "./SignInSheet.jsx";
 import { BottomBar } from "./BottomBar.jsx";
 import { EmptySearch } from "./EmptySearch.jsx";
-import { DownloadButton, IN_APP_IOS, LIBRARY_ACCOUNT, ShareButton, authorHref } from "./share.jsx";
+import { DownloadButton, IN_APP_IOS, LIBRARY_ACCOUNT, ShareButton, StatIcon, authorHref } from "./share.jsx";
 
 const SKELETONS = 12;
 
@@ -134,7 +134,7 @@ export function TopBar({ account, onSignIn, onNickname, onUpload, children }) {
           <div className="lib-top-actions">
             {onUpload && (
               <button className="lib-top-upload" type="button" onClick={onUpload}>
-                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V6" /><path d="m6.5 11.5 5.5-5.5 5.5 5.5" /></svg>
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14" /></svg>
                 Add clip
               </button>
             )}
@@ -422,7 +422,7 @@ export function Library() {
 
       <input ref={pickRef} type="file" accept="video/*" hidden onChange={onPick} />
       <button className="lib-upload" type="button" onClick={() => startUpload()} aria-label="Add clip">
-        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V6" /><path d="m6.5 11.5 5.5-5.5 5.5 5.5" /></svg>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14" /></svg>
         <span>Add clip</span>
       </button>
       <BottomBar account={account} active="home" onHome={() => { setQuery(""); window.history.replaceState(null, "", "/"); pageRef.current?.scrollTo({ top: 0, behavior: "smooth" }); }} />
@@ -568,6 +568,44 @@ function ExtraClips({ search, results, words, clips, onTag, onMore }) {
   );
 }
 
+// Title and hashtags, cut to two lines; "more" opens the rest and is there only when something is cut off.
+function ClipCaption({ clip, onTag }) {
+  const [open, setOpen] = useState(false);
+  const [cut, setCut] = useState(false);
+  const textRef = useRef(null);
+
+  useEffect(() => {
+    const text = textRef.current;
+    if (!text || open) return undefined; // opened: nothing is cut, but "less" must stay
+    let live = true;
+    const measure = () => { if (live) setCut(text.scrollHeight > text.clientHeight + 1); };
+    measure();
+    document.fonts?.ready.then(measure);
+    const observer = new ResizeObserver(measure);
+    observer.observe(text);
+    return () => {
+      live = false;
+      observer.disconnect();
+    };
+  }, [open, clip.name, clip.tags]);
+
+  return (
+    <div className={"clip-foot" + (open ? " open" : "")}>
+      <p ref={textRef} className="clip-caption" title={clip.name}>
+        {clip.name && <span className="clip-title">{clip.name}</span>}
+        {(clip.tags || []).map((tag) => (
+          <button key={tag} type="button" className="clip-tag" onClick={() => onTag?.(tag)}>#{tag}</button>
+        ))}
+      </p>
+      {cut && (
+        <button type="button" className="clip-more" onClick={() => setOpen(!open)} aria-expanded={open} aria-label={open ? "Hide hashtags" : "Show all hashtags"}>
+          {open ? "less" : "… more"}
+        </button>
+      )}
+    </div>
+  );
+}
+
 // One tile: shows its first frame, plays silently when it is the chosen one; the corner button turns its sound on and off.
 // context: where the card was seen ("feed" | "search" | "hashtag" | "extra" = the row under a poor search | "author"), sent with downloads and plays.
 // stats: { views, downloads } to show under the clip (author page only); zeros: show them even when they are 0.
@@ -645,20 +683,13 @@ export function ClipCard({ clip, onTag, context = "feed", stats = null, zeros = 
           </svg>
         </button>
       </div>
-      <div className="clip-foot">
-        <p className="clip-caption" title={clip.name}>
-          {clip.name && <span className="clip-title">{clip.name}</span>}
-          {(clip.tags || []).map((tag) => (
-            <button key={tag} type="button" className="clip-tag" onClick={() => onTag?.(tag)}>#{tag}</button>
-          ))}
-        </p>
-      </div>
+      <ClipCaption clip={clip} onTag={onTag} />
       {nickname && (
         <div className="clip-meta">
           <a className="clip-author" href={authorHref(clip.userId)}><span>{nickname}</span></a>
         </div>
       )}
-      {numbers.length > 0 && <p className="clip-stats">{numbers.map(([word, number]) => countText(number, word)).join(" · ")}</p>}
+      {numbers.length > 0 && <p className="clip-stats">{numbers.map(([word, number]) => <span key={word}><StatIcon kind={word} />{countText(number, word)}</span>)}</p>}
       <div className="clip-buttons">
         <DownloadButton path={clip.path} title={clip.name} tags={clip.tags} label context={{ source: context }} />
         <ShareButton path={clip.path} title={clip.name} label />
