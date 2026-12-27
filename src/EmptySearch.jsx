@@ -10,7 +10,7 @@ export function EmptySearch({ search, results = 0, onUpload }) {
 
   return (
     <section className="empty-search">
-      <h3>{results ? `Пока всего ${results} ${clipsWord(results)} с «${name}»` : `Клипов с «${name}» ещё нет`}</h3>
+      <h3 className="ph-mask">{results ? `Пока всего ${results} ${clipsWord(results)} с «${name}»` : `Клипов с «${name}» ещё нет`}</h3>
       <p>{results ? "Следующим может быть твой." : "Пусть первым будет твой."}</p>
       <button className="empty-search-upload" type="button" onClick={onUpload}>
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14" /></svg>

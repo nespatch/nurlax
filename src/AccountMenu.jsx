@@ -134,7 +134,7 @@ export function AccountMenu({ supabase, account, onSignIn, onNickname }) {
   }
 
   return (
-    <div className="account" ref={boxRef}>
+    <div className="account ph-no-capture" ref={boxRef}>
       <button
         className="account-button"
         type="button"

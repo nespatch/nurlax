@@ -17,6 +17,7 @@ import { EmptySearch } from "./EmptySearch.jsx";
 import { DownloadButton, IN_APP_IOS, LIBRARY_ACCOUNT, ShareButton, StatIcon, authorHref } from "./share.jsx";
 
 const SKELETONS = 12;
+let feedLogged = false; // feed_loaded is sent once per page load
 
 function clipFrom(path, title, author = null, userId = null, tags = []) {
   return { path, url: mediaUrl(path), name: title, author, userId, tags: tags || [] };
@@ -221,13 +222,21 @@ export function Library() {
       const id = listRef.current.id + 1;
       listRef.current = { words, id, busy: false };
       let page;
+      let failure = null;
       try {
         page = words.length ? await fetchClips(words, 0) : await fetchFeed(0);
       } catch (err) {
         console.warn("Loading clips failed:", err);
+        failure = err;
         page = { clips: [], count: 0, more: false };
       }
       if (cancel) return;
+      const timing = { ms: Math.round(performance.now()), context: words.length ? "search" : "feed" };
+      if (failure) track("feed_failed", { message: String(failure.message || failure).slice(0, 200), ...timing });
+      else if (!feedLogged) {
+        feedLogged = true;
+        track("feed_loaded", { clips: page.clips.length, ...timing });
+      }
       setClips(page.clips);
       setTotal(page.count);
       setMore(page.more);
@@ -284,6 +293,22 @@ export function Library() {
     observer.observe(end);
     return () => observer.disconnect();
   });
+
+  // The first sign of interest: a scroll or a tap anywhere in the library.
+  useEffect(() => {
+    const root = pageRef.current;
+    const engaged = (event) => {
+      stop();
+      track("feed_engaged", { how: event.type === "scroll" ? "scroll" : "tap", ms: Math.round(performance.now()) });
+    };
+    const stop = () => {
+      root.removeEventListener("scroll", engaged);
+      root.removeEventListener("click", engaged, true);
+    };
+    root.addEventListener("scroll", engaged, { passive: true });
+    root.addEventListener("click", engaged, true);
+    return stop;
+  }, []);
 
   // "/" jumps to the search field.
   useEffect(() => {
@@ -387,13 +412,13 @@ export function Library() {
           <div className="tag-head">
             <span className="tag-head-mark" aria-hidden="true">#</span>
             <div className="tag-head-text">
-              <h2>#{tagPage}</h2>
+              <h2 className="ph-mask">#{tagPage}</h2>
               <span>{loading ? "…" : shown + " " + (shown === 1 ? "clip" : "clips")}</span>
             </div>
           </div>
         ) : searching && (
           <div className="lib-head">
-            <h2>{"Results for “" + query.trim() + "”"}</h2>
+            <h2 className="ph-mask">{"Results for “" + query.trim() + "”"}</h2>
             {!showSkeleton && !loading && clips.length > 0 && <span>{shown} {shown === 1 ? "clip" : "clips"}</span>}
           </div>
         )}
@@ -457,12 +482,21 @@ const playback = (() => {
   let chosen = null; // the tile whose sound button was pressed last
   let visible = null;
   let near = null;
+  const seenClips = new Set(); // clips that were at least half on screen, for clips_seen
+  const marks = [3, 10, 20];
+
+  function countSeen(clip) {
+    if (!clip || !marks.length) return;
+    seenClips.add(clip);
+    if (seenClips.size >= marks[0]) track("clips_seen", { count: marks.shift() });
+  }
 
   function observers() {
     if (visible) return;
     visible = new IntersectionObserver((entries) => {
       entries.forEach((entry) => {
         if (seen.has(entry.target)) seen.set(entry.target, entry.isIntersecting ? entry.intersectionRatio : 0);
+        if (entry.isIntersecting && entry.intersectionRatio >= 0.5) countSeen(entry.target.dataset.clip);
       });
       pick();
     }, { threshold: [0, 0.25, 0.5, 0.75, 1] });
@@ -553,7 +587,7 @@ function ExtraClips({ search, results, words, clips, onTag, onMore }) {
   return (
     <section className="lib-extra">
       <div className="lib-head">
-        <h2>{name ? "Ещё клипы: " + name : "Другие клипы"}</h2>
+        <h2 className="ph-mask">{name ? "Ещё клипы: " + name : "Другие клипы"}</h2>
       </div>
       <div className="lib-grid">
         {clips.map((clip) => <ClipCard key={clip.path} clip={clip} onTag={onTag} context="extra" />)}
@@ -561,7 +595,7 @@ function ExtraClips({ search, results, words, clips, onTag, onMore }) {
       {clips.length === EXTRA && (
         <button className="lib-extra-more" type="button" onClick={more}>
           <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5" /><path d="m20 20-4.2-4.2" /></svg>
-          <span>{name ? "Больше клипов: " + name : "Смотреть все клипы"}</span>
+          <span className="ph-mask">{name ? "Больше клипов: " + name : "Смотреть все клипы"}</span>
         </button>
       )}
     </section>

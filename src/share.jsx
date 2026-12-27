@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { mediaUrl } from "./media.js";
-import { track } from "./analytics.js";
+import { isAdVisit, track } from "./analytics.js";
 import { countClip } from "./stats.js";
 
 // Public address of the site: shared links always point here, even when shared from localhost or a preview build.
@@ -37,14 +37,20 @@ export function shareLink(path) {
   return clipLink(path) + "&from=share";
 }
 
-// True when the page was opened from a Share link. The mark is then removed from the address bar,
-// so reloading or copying the address does not count as another visit from Share.
-export function takeShareMark() {
+// The link that takes a person from an in-app browser to Safari, marked so analytics can tell where they came from.
+function safariLink(path) {
+  return clipLink(path) + "&from=" + (isAdVisit() ? "inapp_ad" : "inapp");
+}
+
+// The mark of the link the page was opened from ("share", "inapp", "inapp_ad") or "". It is then removed from the address bar,
+// so reloading or copying the address does not count as another such visit.
+export function takeFromMark() {
   const url = new URL(window.location.href);
-  if (url.searchParams.get("from") !== "share") return false;
+  const mark = url.searchParams.get("from");
+  if (!["share", "inapp", "inapp_ad"].includes(mark)) return "";
   url.searchParams.delete("from");
   window.history.replaceState(window.history.state, "", url);
-  return true;
+  return mark;
 }
 
 export function watchPathFromUrl() {
@@ -115,14 +121,14 @@ export const IN_APP_IOS =
 
 // Ask iOS to reopen this clip's page in Safari (works on some iOS versions; the hint covers the rest).
 function openInSafari(path) {
-  const url = clipLink(path).replace(/^https:\/\//, "x-safari-https://");
+  const url = safariLink(path).replace(/^https:\/\//, "x-safari-https://");
   window.location.href = url;
 }
 
 function OpenInBrowserHint({ path, onClose }) {
   const [copied, setCopied] = useState(false);
   async function copy() {
-    const url = clipLink(path);
+    const url = safariLink(path);
     try {
       await navigator.clipboard.writeText(url);
       setCopied(true);
@@ -163,6 +169,7 @@ export function DownloadButton({ path, title, tags = [], label = false, classNam
   const details = { clip: path, title, tags: tags || [], url: clipLink(path), ...context };
 
   function onClick(e) {
+    track("download_tapped", { ...details, in_app: IN_APP_IOS });
     if (IN_APP_IOS) {
       e.preventDefault();
       track("clip_download_inapp", details);

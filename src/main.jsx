@@ -6,12 +6,16 @@ import { createRoot } from "react-dom/client";
 import { Library } from "./Library.jsx";
 import { Watch } from "./Watch.jsx";
 import { Author, MyPage } from "./Author.jsx";
-import { authorFromUrl, takeShareMark, watchPathFromUrl } from "./share.jsx";
+import { authorFromUrl, takeFromMark, watchPathFromUrl } from "./share.jsx";
 import "./index.css";
-import { initAnalytics, setCameFrom, track } from "./analytics.js";
+import { initAnalytics, isAdVisit, recordAdVisit, setCameFrom, track, trackTimeOnSite } from "./analytics.js";
 
 initAnalytics();
-if (takeShareMark()) setCameFrom("share");
+const fromAd = isAdVisit(); // before the mark is removed from the address
+const cameFrom = takeFromMark() || (fromAd ? "tiktok_ad" : "");
+if (cameFrom) setCameFrom(cameFrom);
+recordAdVisit();
+trackTimeOnSite();
 
 const watchPath = watchPathFromUrl();
 const authorId = authorFromUrl();

@@ -1,12 +1,19 @@
 // Product analytics (PostHog). Turned on only when VITE_POSTHOG_KEY is set in .env.
-// Events (the whole list, keep it small). Main funnel: site_visited → clip_viewed → clip_downloaded.
+// Events (the whole list, keep it small).
+// Main funnel: site_visited → feed_loaded → feed_engaged → clips_seen → download_tapped → clip_downloaded (or clip_download_inapp).
 //   site_visited      { page: "library" | "watch" | "author" }                  once per page load ($pageview is captured too)
+//   feed_loaded       { clips, ms, context: "feed" | "search" }   the first clips arrived, once per page load; ms = since the page was opened
+//   feed_failed       { message, ms, context }            the clips could not be loaded
+//   feed_engaged      { how: "scroll" | "tap", ms }       the first scroll or tap on the library, once per page load
+//   clips_seen        { count: 3 | 10 | 20 }              that many different clips were at least half on screen
+//   time_on_site      { seconds: 5 | 15 | 30 | 60 }       the page has been open and visible that long
 //   feed_scrolled     { page, search }                     the next page of clips was loaded (how deep people scroll)
 //   search_performed  { query, results, mode: "keywords" }
 //   hashtag_clicked   { tag }
 //   extra_shown → extra_more_clicked   the row of other clips under a poor search
 //                     { query, results, extra }   what was typed, how many clips it found, what the row shows ("bmw m5" | "feed" = the main feed or a mix)
 //   clip_viewed       { clip, source: "library_sound", context: "feed" | "search" | "hashtag" | "extra" | "author" }   sound turned on
+//   download_tapped   { same as clip_downloaded, in_app }   every tap on Download; one of the next two follows
 //   clip_downloaded   { clip, title, tags: [...], url, source: "feed" | "search" | "hashtag" | "extra" | "author" | "watch" }   extra = the row under a search that found little
 //   clip_download_inapp { same as clip_downloaded }   Download tapped inside TikTok/Instagram on iPhone (sent to Safari instead)
 //   upload_clicked    { signed_in, source: "button" | "empty_search" | "few_search" }   →   upload_started { seconds, mb }   →   clip_uploaded { clip, seconds, tags }
@@ -14,7 +21,11 @@
 //   tab_clicked       { tab: "home" | "profile", signed_in }   the bar at the bottom on phones
 //   author_link_copied { author, own }   "Copy link" on an author page; own = the author did it
 //   clip_shared       { clip, via: "system" | "copy" }
-// Visits from a Share link: every event of that session also carries came_from: "share".
+// Where the visit came from, on every event of that session: came_from: "share" (a Share link), "tiktok_ad" (an ad),
+//   "inapp" | "inapp_ad" (sent to Safari from TikTok/Instagram to download; "_ad" = that person had come from an ad).
+//   Safari does not know the visitor of the in-app browser, so this is a new person in PostHog.
+// Session recordings: only visits from ads. What is typed (and search words shown on the page) is masked, the account is hidden.
+//   They also have to be turned on in PostHog: Settings → Session replay.
 // "clip" is the clip's storage path (public anyway). No e-mails or nicknames are sent.
 import posthog from "posthog-js";
 
@@ -33,8 +44,10 @@ export function initAnalytics() {
     person_profiles: "identified_only", // anonymous visitors don't create person profiles
     capture_pageview: true,
     capture_pageleave: true,
+    scroll_root_selector: ".lib", // the page scrolls inside .lib, not the window
     autocapture: false, // only the events below, nothing else from the page
-    disable_session_recording: true,
+    disable_session_recording: true, // started by recordAdVisit()
+    session_recording: { maskAllInputs: true, maskTextSelector: ".ph-mask" },
   });
   enabled = true;
 }
@@ -44,7 +57,41 @@ export function track(event, properties) {
   try { posthog.capture(event, properties); } catch { /* analytics must never break the app */ }
 }
 
-// Marks every event of this session with where the visitor came from ("share").
+// True when this visit began with a click on a TikTok ad; remembered while the tab is open.
+const AD_KEY = "nurlax-ad";
+let ad = null;
+
+export function isAdVisit() {
+  if (ad !== null) return ad;
+  const params = new URLSearchParams(window.location.search);
+  ad = params.has("ttclid") || /^tiktok/i.test(params.get("utm_source") || "") || params.get("from") === "inapp_ad";
+  try {
+    if (ad) sessionStorage.setItem(AD_KEY, "1");
+    else ad = sessionStorage.getItem(AD_KEY) === "1";
+  } catch { /* storage is blocked */ }
+  return ad;
+}
+
+export function recordAdVisit() {
+  if (!enabled || !isAdVisit()) return;
+  try { posthog.startSessionRecording(); } catch { /* ignore */ }
+}
+
+// time_on_site: counts only the seconds when the page is visible.
+export function trackTimeOnSite() {
+  if (!enabled) return;
+  const marks = [5, 15, 30, 60];
+  let seconds = 0;
+  const timer = setInterval(() => {
+    if (document.visibilityState !== "visible") return;
+    seconds += 1;
+    if (seconds < marks[0]) return;
+    track("time_on_site", { seconds: marks.shift() });
+    if (!marks.length) clearInterval(timer);
+  }, 1000);
+}
+
+// Marks every event of this session with where the visitor came from.
 export function setCameFrom(source) {
   if (!enabled) return;
   try { posthog.register_for_session({ came_from: source }); } catch { /* ignore */ }
