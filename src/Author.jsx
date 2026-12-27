@@ -5,17 +5,57 @@ import { Avatar } from "./AccountMenu.jsx";
 import { BottomBar } from "./BottomBar.jsx";
 import { ClipCard, SearchBox, TopBar, fetchClips } from "./Library.jsx";
 import { SITE_URL, authorHref } from "./share.jsx";
-import { SignInSheet } from "./SignInSheet.jsx";
+import { SignInSheet, useGoogleSignIn } from "./SignInSheet.jsx";
 import { authorStats, clipStats, countText } from "./stats.js";
 import { useAccount } from "./useAccount.js";
 
-// /?u=me: where sign-in from the Profile tab returns to. Opens the person's own page.
+// /?u=me: the Profile tab. Signed in: opens the person's own page (sign-in returns here too).
+// Signed out: shows what a profile has, with the sign-in button.
 export function MyPage() {
   const { account, ready } = useAccount();
   useEffect(() => {
-    if (ready) window.location.replace(account ? authorHref(account.id) : "/");
+    if (ready && account) window.location.replace(authorHref(account.id));
   }, [account, ready]);
-  return <div className="lib" />;
+  return ready && !account ? <GuestPage /> : <div className="lib" />;
+}
+
+function GuestPage() {
+  const { busy, error, continueWithGoogle } = useGoogleSignIn({ returnTo: window.location.origin + "/?u=me" });
+  const [query, setQuery] = useState("");
+
+  return (
+    <div className="lib">
+      <TopBar account={null} onSignIn={continueWithGoogle}>
+        <SearchBox value={query} onChange={setQuery} onSubmit={searchLibrary} />
+      </TopBar>
+      <main className="lib-inner lib-main">
+        <div className="author-head">
+          <span className="guest-avatar">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8.5" r="3.8" /><path d="M4.8 20a7.2 7.2 0 0 1 14.4 0" /></svg>
+          </span>
+          <div className="author-text">
+            <h1>Your profile</h1>
+            <span>You are not signed in</span>
+          </div>
+        </div>
+        <dl className="author-stats">
+          <div><dt>Views</dt><dd>0</dd></div>
+          <div><dt>Downloads</dt><dd>0</dd></div>
+        </dl>
+        <div className="guest-sign-in">
+          <p>Sign in to add clips and see how many views and downloads they get.</p>
+          {error && <p className="export-error" role="alert">{error}</p>}
+          <button type="button" onClick={continueWithGoogle} disabled={busy || !supabase}>Continue with Google</button>
+        </div>
+      </main>
+      <BottomBar account={null} active="profile" />
+    </div>
+  );
+}
+
+function searchLibrary(term) {
+  const value = term.trim();
+  window.location.href = value ? "/?q=" + encodeURIComponent(value) : "/";
 }
 
 // Author page (/?u=<user id>): who it is, total views and downloads, and all their clips.
@@ -72,11 +112,6 @@ export function Author({ id }) {
     }
   }
 
-  function search(term) {
-    const value = term.trim();
-    window.location.href = value ? "/?q=" + encodeURIComponent(value) : "/";
-  }
-
   async function copyLink() {
     const url = SITE_URL + authorHref(id);
     try {
@@ -98,7 +133,7 @@ export function Author({ id }) {
   return (
     <div className={"lib" + (own ? " own-page" : "")}>
       <TopBar account={account} onSignIn={() => setSignIn("")} onNickname={(userId, nickname) => { if (userId === id) setAuthor((current) => ({ ...current, nickname })); }}>
-        <SearchBox value={query} onChange={setQuery} onSubmit={search} />
+        <SearchBox value={query} onChange={setQuery} onSubmit={searchLibrary} />
       </TopBar>
       <main className="lib-inner lib-main">
         {message ? <p className="lib-none">{message}</p> : author && (
@@ -119,7 +154,7 @@ export function Author({ id }) {
             {!loading && clips.length === 0 && <p className="lib-none">No clips yet.</p>}
             <div className="lib-grid">
               {clips.map((clip) => (
-                <ClipCard key={clip.path} clip={clip} stats={stats[clip.path]} zeros={own} showAuthor={false} context="author" onTag={(tag) => search("#" + tag)} />
+                <ClipCard key={clip.path} clip={clip} stats={stats[clip.path]} zeros={own} showAuthor={false} context="author" onTag={(tag) => searchLibrary("#" + tag)} />
               ))}
             </div>
             {more && <button className="author-more" type="button" disabled={loading} onClick={() => load(clips.length)}>{loading ? "Loading…" : "More clips"}</button>}

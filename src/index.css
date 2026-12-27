@@ -1785,6 +1785,13 @@ button, input { font: inherit; color: inherit; }
 .author-stats div { display: flex; flex-direction: column-reverse; gap: 2px; padding: 12px 14px; border-radius: 8px; background: var(--lib-field); }
 .author-stats dt { color: var(--lib-dim); font-size: 13px; }
 .author-stats dd { margin: 0; font-size: 24px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.guest-avatar { flex: none; display: grid; place-items: center; width: 72px; height: 72px; border-radius: 50%; background: var(--lib-field); color: var(--lib-dim); }
+.guest-avatar svg { width: 36px; height: 36px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+.guest-sign-in { display: grid; gap: 14px; max-width: 420px; }
+.guest-sign-in p { margin: 0; }
+.guest-sign-in p:first-child { color: var(--lib-dim); font-size: 14px; line-height: 20px; }
+.guest-sign-in button { min-height: 48px; border: 0; border-radius: 6px; background: var(--lib-text); color: var(--lib-bg); font: inherit; font-weight: 600; cursor: pointer; }
+.guest-sign-in button:disabled { opacity: 0.5; cursor: default; }
 .author-more { display: block; min-height: 44px; margin: 24px auto 0; padding: 0 24px; border: 0; border-radius: 6px; background: var(--lib-field); color: var(--lib-text); font: inherit; font-weight: 600; cursor: pointer; }
 .clip-stats { margin: 4px 0 8px; color: var(--lib-dim); font-size: 12px; font-variant-numeric: tabular-nums; }
 a.clip-author { text-decoration: none; }
