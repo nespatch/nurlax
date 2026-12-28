@@ -13,8 +13,8 @@
 //   extra_shown → extra_more_clicked   the row of other clips under a poor search
 //                     { query, results, extra }   what was typed, how many clips it found, what the row shows ("bmw m5" | "feed" = the main feed or a mix)
 //   clip_viewed       { clip, source: "library_sound", context: "feed" | "search" | "hashtag" | "extra" | "author" }   sound turned on
-//   download_tapped   { same as clip_downloaded, in_app }   every tap on Download; one of the next two follows
-//   clip_downloaded   { clip, title, tags: [...], url, source: "feed" | "search" | "hashtag" | "extra" | "author" | "watch" }   extra = the row under a search that found little
+//   download_tapped   { same as clip_downloaded, in_app }   every tap on Download, finished or not
+//   clip_downloaded   { clip, title, tags: [...], url, source: "feed" | "search" | "hashtag" | "extra" | "author" | "watch" }   only after the clip was really fetched and saved (iPhone: an action was chosen in the share sheet); extra = the row under a search that found little
 //   clip_download_inapp { same as clip_downloaded }   Download tapped inside TikTok/Instagram on iPhone (sent to Safari instead)
 //   upload_clicked    { signed_in, source: "button" | "empty_search" | "few_search" }   →   upload_started { seconds, mb }   →   clip_uploaded { clip, seconds, tags }
 //   signed_in / signed_out

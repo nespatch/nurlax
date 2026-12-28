@@ -3,6 +3,7 @@ import { createPortal } from "react-dom";
 import { mediaUrl } from "./media.js";
 import { isAdVisit, track } from "./analytics.js";
 import { countClip } from "./stats.js";
+import { dateNow } from "./mp4date.js";
 
 // Public address of the site: shared links always point here, even when shared from localhost or a preview build.
 export const SITE_URL = "https://www.nurlax.xyz";
@@ -178,14 +179,31 @@ function shareableFile(path, title, parts) {
   return navigator.canShare({ files: [file] }) ? file : null;
 }
 
-// Download: the Worker serves the file as an attachment when the URL asks for it (?download=).
+// Android in-app browsers (TikTok, Instagram and other web views) can only download plain links, not files made by the page.
+const WEB_VIEW = typeof navigator !== "undefined" && /; wv\)|musical_ly|Bytedance|TikTok|Instagram|FBAN|FBAV/i.test(navigator.userAgent);
+
+// Save a fetched clip through the browser's own downloads.
+function saveBlob(blob, name) {
+  const link = document.createElement("a");
+  link.href = URL.createObjectURL(blob);
+  link.download = name;
+  document.body.append(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(link.href), 60_000);
+}
+
+// Download. It is counted only once it really happened: the clip is fetched by the page, saved, and then counted.
+// Where that is impossible (web views, a failed fetch) the plain link is used and only download_tapped is sent.
 // On iPhone the clip is fetched first and handed to the share sheet ("Save Video"). iOS opens the sheet only shortly
 // after a tap, so when the clip took too long to load the button turns into "Save" and waits for one more tap.
 export function DownloadButton({ path, title, tags = [], label = false, className = "", context = {} }) {
   const [hint, setHint] = useState(false);
-  const [stage, setStage] = useState("idle"); // "idle" | "loading" | "ready"
+  const [stage, setStage] = useState("idle"); // "idle" | "loading" | "ready" | "done"
   const loaded = useRef(null); // { path, file }: kept until saved, so a second tap opens the sheet at once
   const busy = useRef(false);
+  const timer = useRef(0);
+  useEffect(() => () => clearTimeout(timer.current), []);
   const href = mediaUrl(path, { download: fileName(title) });
   // Lets us tell in PostHog which clip it was: name, hashtags and a link to open it.
   const details = { clip: path, title, tags: tags || [], url: clipLink(path), ...context };
@@ -203,14 +221,17 @@ export function DownloadButton({ path, title, tags = [], label = false, classNam
         setStage("loading");
         const res = await fetch(mediaUrl(path));
         if (!res.ok) throw new Error("Storage error " + res.status);
-        const file = shareableFile(path, title, [await res.blob()]);
+        const file = shareableFile(path, title, [await dateNow(await res.blob())]);
         if (!file) throw new Error("Cannot share this file");
         loaded.current = { path, file };
       }
       await navigator.share({ files: [loaded.current.file] });
       loaded.current = null;
-      setStage("idle");
       downloaded();
+      // iOS says nothing after "Save Video", so the button does.
+      setStage("done");
+      clearTimeout(timer.current);
+      timer.current = setTimeout(() => setStage((now) => (now === "done" ? "idle" : now)), 2500);
     } catch (err) {
       if (loaded.current && err.name === "AbortError") setStage("idle"); // closed the sheet
       else if (loaded.current && err.name === "NotAllowedError") setStage("ready"); // too long since the tap
@@ -218,10 +239,25 @@ export function DownloadButton({ path, title, tags = [], label = false, classNam
         // Could not load or share it: the usual download into Files.
         loaded.current = null;
         setStage("idle");
-        downloaded();
         window.location.href = href;
       }
     } finally {
+      busy.current = false;
+    }
+  }
+
+  async function saveFile() {
+    busy.current = true;
+    setStage("loading");
+    try {
+      const res = await fetch(mediaUrl(path));
+      if (!res.ok) throw new Error("Storage error " + res.status);
+      saveBlob(await res.blob(), fileName(title));
+      downloaded();
+    } catch {
+      window.location.href = href;
+    } finally {
+      setStage("idle");
       busy.current = false;
     }
   }
@@ -244,14 +280,16 @@ export function DownloadButton({ path, title, tags = [], label = false, classNam
       saveToPhotos();
       return;
     }
-    downloaded();
+    if (IS_IOS || WEB_VIEW) return; // the plain link
+    e.preventDefault();
+    saveFile();
   }
 
-  const text = stage === "loading" ? "Loading…" : stage === "ready" ? "Save" : "Download";
+  const text = stage === "loading" ? "Loading…" : stage === "ready" ? "Save" : stage === "done" ? "Done" : "Download";
   return (
     <>
-      <a className={(className || (label ? "pill" : "icon-btn")) + (stage === "ready" ? " done" : "")} href={href} download={fileName(title)} aria-label={text} aria-busy={stage === "loading"} title={text} onClick={onClick}>
-        <DownloadIcon />
+      <a className={(className || (label ? "pill" : "icon-btn")) + (stage === "ready" || stage === "done" ? " done" : "")} href={href} download={fileName(title)} aria-label={text} aria-busy={stage === "loading"} title={text} onClick={onClick}>
+        {stage === "done" ? <CheckIcon /> : <DownloadIcon />}
         {label && <span>{text}</span>}
       </a>
       {hint && <OpenInBrowserHint path={path} onClose={() => setHint(false)} />}
