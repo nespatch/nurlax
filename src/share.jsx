@@ -161,14 +161,76 @@ export function StatIcon({ kind }) {
   );
 }
 
+// Safari on iPhone and iPad (iPadOS calls itself a Mac) puts downloads into Files. The system share sheet with the file itself
+// has "Save Video", which puts the clip straight into Photos.
+const IS_IOS =
+  typeof navigator !== "undefined" &&
+  (/iPhone|iPad|iPod/i.test(navigator.userAgent) || (/Macintosh/i.test(navigator.userAgent) && navigator.maxTouchPoints > 1));
+
+const PHOTO_TYPES = { mp4: "video/mp4", m4v: "video/mp4", mov: "video/quicktime" };
+
+// The clip as a file for the share sheet; null: this browser or format cannot do it, use the plain link.
+function shareableFile(path, title, parts) {
+  const ext = path.split(".").pop().toLowerCase();
+  const type = PHOTO_TYPES[ext];
+  if (!IS_IOS || IN_APP_IOS || !type || !navigator.canShare) return null;
+  const file = new File(parts, fileName(title).replace(/mp4$/, ext), { type });
+  return navigator.canShare({ files: [file] }) ? file : null;
+}
+
 // Download: the Worker serves the file as an attachment when the URL asks for it (?download=).
+// On iPhone the clip is fetched first and handed to the share sheet ("Save Video"). iOS opens the sheet only shortly
+// after a tap, so when the clip took too long to load the button turns into "Save" and waits for one more tap.
 export function DownloadButton({ path, title, tags = [], label = false, className = "", context = {} }) {
   const [hint, setHint] = useState(false);
+  const [stage, setStage] = useState("idle"); // "idle" | "loading" | "ready"
+  const loaded = useRef(null); // { path, file }: kept until saved, so a second tap opens the sheet at once
+  const busy = useRef(false);
   const href = mediaUrl(path, { download: fileName(title) });
   // Lets us tell in PostHog which clip it was: name, hashtags and a link to open it.
   const details = { clip: path, title, tags: tags || [], url: clipLink(path), ...context };
 
+  function downloaded() {
+    track("clip_downloaded", details);
+    countClip(path, "download");
+  }
+
+  async function saveToPhotos() {
+    if (busy.current) return;
+    busy.current = true;
+    try {
+      if (loaded.current?.path !== path) {
+        setStage("loading");
+        const res = await fetch(mediaUrl(path));
+        if (!res.ok) throw new Error("Storage error " + res.status);
+        const file = shareableFile(path, title, [await res.blob()]);
+        if (!file) throw new Error("Cannot share this file");
+        loaded.current = { path, file };
+      }
+      await navigator.share({ files: [loaded.current.file] });
+      loaded.current = null;
+      setStage("idle");
+      downloaded();
+    } catch (err) {
+      if (loaded.current && err.name === "AbortError") setStage("idle"); // closed the sheet
+      else if (loaded.current && err.name === "NotAllowedError") setStage("ready"); // too long since the tap
+      else {
+        // Could not load or share it: the usual download into Files.
+        loaded.current = null;
+        setStage("idle");
+        downloaded();
+        window.location.href = href;
+      }
+    } finally {
+      busy.current = false;
+    }
+  }
+
   function onClick(e) {
+    if (busy.current) {
+      e.preventDefault();
+      return;
+    }
     track("download_tapped", { ...details, in_app: IN_APP_IOS });
     if (IN_APP_IOS) {
       e.preventDefault();
@@ -177,15 +239,20 @@ export function DownloadButton({ path, title, tags = [], label = false, classNam
       openInSafari(path);
       return;
     }
-    track("clip_downloaded", details);
-    countClip(path, "download");
+    if (shareableFile(path, title, [""])) {
+      e.preventDefault();
+      saveToPhotos();
+      return;
+    }
+    downloaded();
   }
 
+  const text = stage === "loading" ? "Loading…" : stage === "ready" ? "Save" : "Download";
   return (
     <>
-      <a className={className || (label ? "pill" : "icon-btn")} href={href} download={fileName(title)} aria-label="Download" title="Download" onClick={onClick}>
+      <a className={(className || (label ? "pill" : "icon-btn")) + (stage === "ready" ? " done" : "")} href={href} download={fileName(title)} aria-label={text} aria-busy={stage === "loading"} title={text} onClick={onClick}>
         <DownloadIcon />
-        {label && <span>Download</span>}
+        {label && <span>{text}</span>}
       </a>
       {hint && <OpenInBrowserHint path={path} onClose={() => setHint(false)} />}
     </>
