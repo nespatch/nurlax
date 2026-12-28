@@ -9,16 +9,20 @@ import { track } from "./analytics.js";
 import { AccountMenu, nicknameOf } from "./AccountMenu.jsx";
 import { MAX_CLIP_SECONDS, TrimSheet, measureVideo } from "./TrimSheet.jsx";
 import { /* extractAudio, */ ingestClip, searchApiEnabled /* , searchClips */ } from "./searchApi.js";
-import { countClip, countText } from "./stats.js";
+import { BatchSheet, MAX_FILES, ResumeSheet } from "./BatchSheet.jsx";
+import { dropPending, savePending, takePending } from "./pendingUpload.js";
+import { countClip } from "./stats.js";
 import { useAccount } from "./useAccount.js";
 import { SignInSheet } from "./SignInSheet.jsx";
 import { BottomBar } from "./BottomBar.jsx";
 import { TelegramLink } from "./TelegramLink.jsx";
 import { EmptySearch } from "./EmptySearch.jsx";
 import { DownloadButton, IN_APP_IOS, LIBRARY_ACCOUNT, ShareButton, StatIcon, authorHref } from "./share.jsx";
+import { countText, t } from "./i18n.js";
 
 const TELEGRAM_URL = "https://t.me/glooptoop";
 const SKELETONS = 12;
+let resumeChecked = false; // waiting clips are looked for once per page load
 let feedLogged = false; // feed_loaded is sent once per page load
 
 function clipFrom(path, title, author = null, userId = null, tags = []) {
@@ -131,15 +135,15 @@ export function TopBar({ account, onSignIn, onNickname, onUpload, children }) {
         <div className="lib-top-row">
           <a className="lib-brand" href="/">
             <img src="/logo-domain.png" alt="www.nurlax.xyz" width="155" height="22" />
-            <span className="lib-slogan">BMW clips for edits</span>
+            <span className="lib-slogan">{t("BMW clips for edits", "Клипы BMW для эдитов")}</span>
           </a>
           {children}
-          <TelegramLink href={TELEGRAM_URL} label="Telegram" />
+          <TelegramLink href={TELEGRAM_URL} label={t("Support", "Поддержка")} />
           <div className="lib-top-actions">
             {onUpload && (
               <button className="lib-top-upload" type="button" onClick={onUpload}>
                 <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14" /></svg>
-                Add clip
+                {t("Add clip", "Добавить")}
               </button>
             )}
             <AccountMenu supabase={supabase} account={account} onNickname={onNickname} onSignIn={onSignIn} />
@@ -168,19 +172,19 @@ export function SearchBox({ value, onChange, onSubmit, inputRef, autoFocus = fal
       <input
         ref={fieldRef}
         type="search"
-        placeholder="Search"
-        aria-label="Search moments"
+        placeholder={t("Search", "Поиск")}
+        aria-label={t("Search clips", "Поиск клипов")}
         enterKeyHint="search"
         autoFocus={autoFocus}
         value={value}
         onChange={(event) => onChange(event.target.value)}
       />
       {value && (
-        <button type="button" className="lib-clear" aria-label="Clear" onClick={() => { onChange(""); fieldRef.current?.focus(); }}>
+        <button type="button" className="lib-clear" aria-label={t("Clear", "Очистить")} onClick={() => { onChange(""); fieldRef.current?.focus(); }}>
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 7l10 10M17 7 7 17" /></svg>
         </button>
       )}
-      <button type="submit" className="lib-search-go">Search</button>
+      <button type="submit" className="lib-search-go">{t("Search", "Найти")}</button>
     </form>
   );
 }
@@ -197,11 +201,15 @@ export function Library() {
   const [extra, setExtra] = useState(null); // { words, clips }: the row under a search that found little
   const listRef = useRef({ words: [], id: 0, busy: false }); // the list being shown, for loading its next pages
   const endRef = useRef(null);
-  const [draft, setDraft] = useState(null);
+  const [draft, setDraft] = useState(null); // { items: [{ file, url, duration }], batch, hashtags }
   const [signIn, setSignIn] = useState(null);
+  const [signInToUpload, setSignInToUpload] = useState(false); // the sign-in window was opened by Upload
   const searchRef = useRef(null);
   const pageRef = useRef(null); // the scrolling page
   const pickRef = useRef(null);
+  const preparedRef = useRef(new Map()); // file -> { start, end, clip }: already cut in this window
+  const [pending, setPending] = useState(null); // clips that waited for sign-in
+  const [notice, setNotice] = useState("");
   const draftTagsRef = useRef(""); // hashtags to start the next upload with
 
   // Search (debounced) when there is a query, the main feed otherwise.
@@ -327,38 +335,103 @@ export function Library() {
   function startUpload(source = "button", hashtags = "") {
     track("upload_clicked", { signed_in: Boolean(account), source });
     draftTagsRef.current = hashtags;
-    if (!supabase || !account) return setSignIn("");
     pickRef.current?.click();
   }
 
+  // One video opens the trimming window, several open the common one. Signing in comes later, when the clips are ready.
   async function onPick(event) {
-    const file = event.target.files && event.target.files[0];
+    const files = [...(event.target.files || [])];
     event.target.value = "";
-    if (!file) return;
-    try {
-      const measured = await measureVideo(file);
-      setDraft({ file, url: measured.url, duration: measured.duration, hashtags: draftTagsRef.current });
-      track("upload_started", { seconds: Math.round(measured.duration), mb: Math.round(file.size / 1e5) / 10 });
-    } catch (err) {
-      setSignIn(err.message || "This video could not be opened.");
+    if (!files.length) return;
+    const items = [];
+    let problem = "";
+    for (const file of files.slice(0, MAX_FILES)) {
+      try {
+        items.push({ file, ...(await measureVideo(file)) });
+      } catch (err) {
+        problem = err.message;
+      }
     }
+    const lost = Math.min(files.length, MAX_FILES) - items.length;
+    if (!items.length) return setNotice(problem);
+    if (files.length > MAX_FILES) setNotice(t(`Up to ${MAX_FILES} videos at a time: the first ${MAX_FILES} were taken.`, `За раз можно до ${MAX_FILES} видео: взяли первые ${MAX_FILES}.`));
+    else if (lost) setNotice(t(`Videos that could not be opened: ${lost}.`, `Не удалось открыть видео: ${lost}.`));
+    preparedRef.current = new Map();
+    setDraft({ items, batch: items.length > 1, hashtags: draftTagsRef.current });
+    track("upload_started", {
+      files: items.length,
+      seconds: Math.round(items.reduce((sum, item) => sum + item.duration, 0)),
+      mb: Math.round(items.reduce((sum, item) => sum + item.file.size, 0) / 1e5) / 10,
+      signed_in: Boolean(account),
+    });
   }
 
   function closeDraft() {
-    if (draft) URL.revokeObjectURL(draft.url);
+    draft?.items.forEach((item) => URL.revokeObjectURL(item.url));
+    preparedRef.current = new Map();
     setDraft(null);
   }
 
-  async function upload({ file, start, end, name, hashtags }) {
-    if (!supabase || !account) throw new Error("Sign in before uploading.");
-    const clip = await trimVideo(file, start, Math.min(end, start + MAX_CLIP_SECONDS));
+  function removeFromDraft(item) {
+    if (draft.items.length === 1) return closeDraft();
+    URL.revokeObjectURL(item.url);
+    setDraft({ ...draft, items: draft.items.filter((other) => other !== item) });
+  }
+
+  // Cuts the clips, then uploads them; signed out: keeps them in the browser and asks to sign in.
+  // parts: [{ file, start, end }]
+  async function submit({ parts, name, hashtags, onProgress }) {
+    const clips = [];
+    for (const [index, { file, start, end }] of parts.entries()) {
+      onProgress?.({ stage: "prepare", index, total: parts.length });
+      // A second try does not cut again, and does not send again what has already gone up.
+      const ready = preparedRef.current.get(file);
+      const same = ready && ready.start === start && ready.end === end;
+      const last = Math.min(end, start + MAX_CLIP_SECONDS);
+      const clip = same ? ready.clip : { blob: await trimVideo(file, start, last), seconds: last - start };
+      preparedRef.current.set(file, { start, end, clip });
+      clips.push(clip);
+    }
+    if (account) {
+      await sendClips({ clips, name, hashtags }, onProgress);
+      closeDraft();
+      return;
+    }
+    try {
+      await savePending({ clips, name, hashtags });
+    } catch (err) {
+      console.warn("Keeping the clips for after sign-in failed:", err);
+      throw new Error(t("This browser cannot keep the clips while you sign in. Sign in first, then add them again.", "Браузер не смог сохранить клипы на время входа. Сначала войди, потом добавь их снова."));
+    }
+    track("upload_sign_in_asked", { clips: clips.length });
+    setSignInToUpload(true);
+    setSignIn("");
+  }
+
+  function closeSignIn() {
+    if (signInToUpload) dropPending();
+    setSignInToUpload(false);
+    setSignIn(null);
+  }
+
+  async function sendClips({ clips, name, hashtags }, onProgress) {
+    if (!supabase || !account) throw new Error(t("Sign in before uploading.", "Войди, чтобы загрузить клип."));
+    for (const [index, clip] of clips.entries()) {
+      if (clip.sent) continue;
+      onProgress?.({ stage: "upload", index, total: clips.length });
+      await sendClip(clip, name, hashtags);
+      clip.sent = true;
+    }
+  }
+
+  async function sendClip({ blob, seconds }, name, hashtags) {
     const safe = name.replace(/[^\w\-]+/g, " ").trim().slice(0, 60) || "clip";
     const path = account.id + "/" + Date.now() + "-" + safe + ".mp4";
-    await uploadMedia(path, clip);
+    await uploadMedia(path, blob);
     if (searchApiEnabled) {
       // The Worker transcribes, embeds and inserts the row.
       // Transcription of uploads is switched off for now (see worker /ingest).
-      // const audio = await extractAudio(clip);
+      // const audio = await extractAudio(blob);
       const audio = null;
       try {
         await ingestClip({ path, title: name, tags: hashtags, audio });
@@ -370,12 +443,38 @@ export function Library() {
       const { error: rowError } = await supabase.from("videos").insert({ user_id: account.id, title: name, path });
       if (rowError) throw new Error(rowError.message);
     }
-    track("clip_uploaded", { clip: path, seconds: Math.round((Math.min(end, start + MAX_CLIP_SECONDS) - start) * 10) / 10, tags: String(hashtags || "").split(/[\s,]+/).filter(Boolean).length });
     const tagList = [...new Set(String(hashtags || "").split(/[\s,]+/).map((tag) => tag.replace(/^#+/, "").toLowerCase()).filter(Boolean))];
+    track("clip_uploaded", { clip: path, seconds: Math.round(seconds * 10) / 10, tags: tagList.length });
     setTotal((count) => (count == null ? count : count + 1));
     setClips((current) => [clipFrom(path, name, { nickname: nicknameOf(account) }, account.id, tagList), ...current.filter((item) => item.path !== path)]);
-    closeDraft();
   }
+
+  // Back from Google sign-in: pick up the clips that were waiting for it.
+  useEffect(() => {
+    if (!ready || !supabase || resumeChecked) return;
+    resumeChecked = true;
+    takePending().then((found) => {
+      if (!found) return;
+      track("upload_resumed", { clips: found.clips.length, signed_in: Boolean(account) });
+      setPending(found);
+    }).catch((err) => console.warn("Reading the waiting clips failed:", err));
+  }, [ready, account]);
+
+  async function resumeSignIn() {
+    try {
+      await savePending(pending);
+      const { error } = await supabase.auth.signInWithOAuth({ provider: "google", options: { redirectTo: window.location.origin + "/" } });
+      if (error) throw error;
+    } catch (err) {
+      setNotice(err.message);
+    }
+  }
+
+  useEffect(() => {
+    if (!notice) return undefined;
+    const timer = setTimeout(() => setNotice(""), 6000);
+    return () => clearTimeout(timer);
+  }, [notice]);
 
   const searching = query.trim().length > 0;
   const shown = total ?? clips.length;
@@ -401,7 +500,7 @@ export function Library() {
     <div className="lib" ref={pageRef}>
       <TopBar
         account={account}
-        onSignIn={() => setSignIn("")}
+        onSignIn={() => { setSignInToUpload(false); setSignIn(""); }}
         onUpload={() => startUpload()}
         onNickname={(userId, nickname) => setClips((current) => current.map((clip) => (
           clip.userId === userId ? { ...clip, author: { ...(clip.author || {}), nickname } } : clip
@@ -416,19 +515,19 @@ export function Library() {
             <span className="tag-head-mark" aria-hidden="true">#</span>
             <div className="tag-head-text">
               <h2 className="ph-mask">#{tagPage}</h2>
-              <span>{loading ? "…" : shown + " " + (shown === 1 ? "clip" : "clips")}</span>
+              <span>{loading ? "…" : countText(shown, "clip")}</span>
             </div>
           </div>
         ) : searching && (
           <div className="lib-head">
-            <h2 className="ph-mask">{"Results for “" + query.trim() + "”"}</h2>
-            {!showSkeleton && !loading && clips.length > 0 && <span>{shown} {shown === 1 ? "clip" : "clips"}</span>}
+            <h2 className="ph-mask">{t(`Results for “${query.trim()}”`, `Результаты по запросу «${query.trim()}»`)}</h2>
+            {!showSkeleton && !loading && clips.length > 0 && <span>{countText(shown, "clip")}</span>}
           </div>
         )}
         <div className={"lib-grid" + (loading && clips.length > 0 ? " refreshing" : "")} aria-busy={loading}>
           {showSkeleton && Array.from({ length: SKELETONS }, (_, index) => <SkeletonCard key={index} />)}
           {!showSkeleton && !loading && clips.length === 0 && !searching && (
-            <p className="lib-none">No clips yet. Be the first to upload one.</p>
+            <p className="lib-none">{t("No clips yet. Be the first to upload one.", "Клипов пока нет. Загрузи первый.")}</p>
           )}
           {!showSkeleton && !loading && clips.length === 0 && searching && (
             <EmptySearch
@@ -448,17 +547,32 @@ export function Library() {
         {more && !loading && <div ref={endRef} className="lib-end" aria-hidden="true" />}
       </main>
 
-      <input ref={pickRef} type="file" accept="video/*" hidden onChange={onPick} />
-      <button className="lib-upload" type="button" onClick={() => startUpload()} aria-label="Add clip">
+      <input ref={pickRef} type="file" accept="video/*" multiple hidden onChange={onPick} />
+      <button className="lib-upload" type="button" onClick={() => startUpload()} aria-label={t("Add clip", "Добавить клип")}>
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14" /></svg>
-        <span>Add clip</span>
+        <span>{t("Add clip", "Добавить клип")}</span>
       </button>
       <BottomBar account={account} active="home" onHome={() => { setQuery(""); window.history.replaceState(null, "", "/"); pageRef.current?.scrollTo({ top: 0, behavior: "smooth" }); }} />
 
-      {draft && (
-        <TrimSheet file={draft.file} url={draft.url} duration={draft.duration} initialHashtags={draft.hashtags} onClose={closeDraft} onSend={upload} />
+      {draft && !draft.batch && (
+        <TrimSheet file={draft.items[0].file} url={draft.items[0].url} duration={draft.items[0].duration} initialHashtags={draft.hashtags} onClose={closeDraft} onSend={submit} />
       )}
-      {signIn !== null && <SignInSheet message={signIn} returnTo={searching ? window.location.origin + "/?q=" + encodeURIComponent(query.trim()) : undefined} onClose={() => setSignIn(null)} />}
+      {draft?.batch && <BatchSheet items={draft.items} initialHashtags={draft.hashtags} onRemove={removeFromDraft} onClose={closeDraft} onSend={submit} />}
+      {pending && (
+        <ResumeSheet
+          pending={pending}
+          signedIn={Boolean(account)}
+          onSend={async (waiting, onProgress) => {
+            await sendClips(waiting, onProgress);
+            setPending(null);
+            setNotice(t("Uploaded: ", "Загружено: ") + countText(waiting.clips.length, "clip"));
+          }}
+          onSignIn={resumeSignIn}
+          onClose={() => setPending(null)}
+        />
+      )}
+      {notice && <p className="lib-notice" role="status">{notice}</p>}
+      {signIn !== null && <SignInSheet message={signIn} upload={signInToUpload} returnTo={signInToUpload ? window.location.origin + "/" : searching ? window.location.origin + "/?q=" + encodeURIComponent(query.trim()) : undefined} onClose={closeSignIn} />}
     </div>
   );
 }
@@ -590,7 +704,7 @@ function ExtraClips({ search, results, words, clips, onTag, onMore }) {
   return (
     <section className="lib-extra">
       <div className="lib-head">
-        <h2 className="ph-mask">{name ? "Ещё клипы: " + name : "Другие клипы"}</h2>
+        <h2 className="ph-mask">{name ? t("More clips: ", "Ещё клипы: ") + name : t("Other clips", "Другие клипы")}</h2>
       </div>
       <div className="lib-grid">
         {clips.map((clip) => <ClipCard key={clip.path} clip={clip} onTag={onTag} context="extra" />)}
@@ -598,7 +712,7 @@ function ExtraClips({ search, results, words, clips, onTag, onMore }) {
       {clips.length === EXTRA && (
         <button className="lib-extra-more" type="button" onClick={more}>
           <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5" /><path d="m20 20-4.2-4.2" /></svg>
-          <span className="ph-mask">{name ? "Больше клипов: " + name : "Смотреть все клипы"}</span>
+          <span className="ph-mask">{name ? t("See more: ", "Больше клипов: ") + name : t("See all clips", "Смотреть все клипы")}</span>
         </button>
       )}
     </section>
@@ -635,8 +749,8 @@ function ClipCaption({ clip, onTag }) {
         ))}
       </p>
       {cut && (
-        <button type="button" className="clip-more" onClick={() => setOpen(!open)} aria-expanded={open} aria-label={open ? "Hide hashtags" : "Show all hashtags"}>
-          {open ? "less" : "… more"}
+        <button type="button" className="clip-more" onClick={() => setOpen(!open)} aria-expanded={open} aria-label={open ? t("Hide hashtags", "Скрыть хештеги") : t("Show all hashtags", "Показать все хештеги")}>
+          {open ? t("less", "скрыть") : t("… more", "… ещё")}
         </button>
       )}
     </div>
@@ -713,7 +827,7 @@ export function ClipCard({ clip, onTag, context = "feed", stats = null, zeros = 
             <svg viewBox="0 0 24 24"><path d="M8 5.5v13l11-6.5z" /></svg>
           </span>
         )}
-        <button type="button" className={"clip-sound" + (loud ? " on" : "")} onClick={toggleSound} aria-label={loud ? "Mute" : "Unmute"}>
+        <button type="button" className={"clip-sound" + (loud ? " on" : "")} onClick={toggleSound} aria-label={loud ? t("Mute", "Выключить звук") : t("Unmute", "Включить звук")}>
           <svg viewBox="0 0 24 24" aria-hidden="true">
             <path d="M4 9.5h3.5L12 6v12l-4.5-3.5H4z" />
             {loud ? <path d="M15.5 9a4 4 0 0 1 0 6M18 6.5a7.5 7.5 0 0 1 0 11" /> : <path d="m16 9.5 5 5M21 9.5l-5 5" />}

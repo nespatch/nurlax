@@ -1851,6 +1851,45 @@ a.clip-author:hover { text-decoration: underline; }
 .inapp-hint-main { border: 0; background: #ff1b5f; color: #fff; }
 .inapp-hint-alt { border: 1px solid #2c2c2f; background: transparent; color: #ededed; }
 
+/* Google sign-in: a sheet from the bottom on phones, a centred card on larger screens */
+.signin-shade { position: fixed; inset: 0; z-index: 95; display: flex; align-items: flex-end; justify-content: center; background: rgba(0, 0, 0, 0.65); animation: account-fade 0.18s ease-out; }
+.signin-card { position: relative; width: 100%; box-sizing: border-box; display: flex; flex-direction: column; align-items: center; padding: 38px 20px calc(20px + env(safe-area-inset-bottom)); border-radius: 18px 18px 0 0; background: #161618; color: #ededed; text-align: center; animation: account-rise 0.22s ease-out; }
+.signin-card::before { content: ""; position: absolute; top: 9px; left: 50%; width: 38px; height: 4px; margin-left: -19px; border-radius: 2px; background: #48484d; }
+.signin-card img { display: block; width: auto; height: 24px; }
+.signin-card h2 { margin: 22px 0 8px; font-size: 22px; font-weight: 600; line-height: 1.2; letter-spacing: -0.02em; }
+.signin-card p { max-width: 300px; margin: 0; color: rgba(237, 237, 237, 0.62); font-size: 15px; line-height: 1.45; }
+.signin-card .signin-error { margin-top: 14px; color: #ff8d8d; font-size: 14px; }
+.signin-card button { width: 100%; border: 0; border-radius: 10px; font: inherit; font-size: 16px; font-weight: 600; cursor: pointer; }
+.signin-card button:disabled { opacity: 0.55; cursor: default; }
+.signin-card button:focus-visible { outline: 2px solid #ff1b5f; outline-offset: 2px; }
+.signin-google { display: flex; align-items: center; justify-content: center; gap: 12px; height: 52px; margin-top: 26px; background: #fff; color: #1f1f1f; }
+.signin-google svg { width: 20px; height: 20px; flex: none; }
+.signin-card .signin-later { height: 46px; margin-top: 6px; background: transparent; color: rgba(237, 237, 237, 0.7); font-weight: 500; }
+.signin-card small { margin-top: 8px; color: rgba(237, 237, 237, 0.5); font-size: 12.5px; line-height: 1.4; }
+@media (hover: hover) {
+  .signin-google:hover:not(:disabled) { background: #ececec; }
+  .signin-later:hover:not(:disabled) { color: #ededed; }
+}
+@media (min-width: 640px) {
+  .signin-shade { align-items: center; }
+  .signin-card { width: 380px; padding: 34px 32px 24px; border: 1px solid #2c2c2f; border-radius: 16px; animation: account-fade 0.18s ease-out; }
+  .signin-card::before { display: none; }
+}
+@media (prefers-reduced-motion: reduce) { .signin-shade, .signin-card { animation: none; } }
+
+/* Several videos at once, and the upload that goes on after sign-in */
+.batch-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; }
+.batch-item { position: relative; aspect-ratio: 3 / 4; overflow: hidden; border-radius: 8px; background: #1b1b1d; }
+.batch-item video { display: block; width: 100%; height: 100%; object-fit: cover; }
+.batch-item span { position: absolute; left: 5px; bottom: 5px; padding: 1px 5px; border-radius: 4px; background: rgba(0, 0, 0, 0.7); color: #fff; font-size: 11px; font-weight: 500; font-variant-numeric: tabular-nums; }
+.batch-item button { position: absolute; top: 0; right: 0; width: 36px; height: 36px; display: grid; place-items: center; padding: 0; border: 0; background: transparent; cursor: pointer; }
+.batch-item button svg { width: 14px; height: 14px; padding: 4px; border-radius: 50%; background: rgba(0, 0, 0, 0.7); fill: none; stroke: #fff; stroke-width: 2.5; stroke-linecap: round; }
+.batch-progress p { margin: 0 0 8px; font-size: 14px; font-weight: 600; }
+.batch-bar { width: 100%; height: 4px; border-radius: 2px; background: #2c2c2f; overflow: hidden; }
+.batch-bar span { display: block; height: 100%; border-radius: 2px; background: #ff1b5f; transition: width 0.3s; }
+.signin-card .batch-bar { margin: 22px 0 14px; }
+.lib-notice { position: fixed; left: 50%; bottom: calc(84px + env(safe-area-inset-bottom)); z-index: 100; width: max-content; max-width: calc(100% - 32px); box-sizing: border-box; margin: 0; padding: 12px 16px; border-radius: 10px; background: #ededed; color: #111; font-size: 14px; font-weight: 500; line-height: 1.4; transform: translateX(-50%); }
+
 /* Skeleton (loading placeholders) */
 .skeleton, .skeleton-line {
   background: linear-gradient(100deg, var(--lib-skel) 30%, #232326 50%, var(--lib-skel) 70%) var(--lib-skel);
@@ -2073,6 +2112,7 @@ a.clip-author:hover { text-decoration: underline; }
   .own-page .telegram-button { padding: 0 10px; } /* no room for the label next to the account button */
   .own-page .telegram-button span { display: none; }
 }
+@media (max-width: 359px) { .lib-top .telegram-button { gap: 5px; padding: 0 8px 0 6px; font-size: 13px; } } /* keeps "Поддержка" in one row with the logo */
 @keyframes account-rise { from { transform: translateY(100%); } }
 @keyframes account-fade { from { opacity: 0; } }
 @media (prefers-reduced-motion: reduce) { .account-shade, .lib .account-menu { animation: none; } }

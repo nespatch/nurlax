@@ -6,8 +6,9 @@ import { BottomBar } from "./BottomBar.jsx";
 import { ClipCard, SearchBox, TopBar, fetchClips } from "./Library.jsx";
 import { SITE_URL, StatIcon, authorHref } from "./share.jsx";
 import { SignInSheet, useGoogleSignIn } from "./SignInSheet.jsx";
-import { authorStats, clipStats, countText } from "./stats.js";
+import { authorStats, clipStats } from "./stats.js";
 import { useAccount } from "./useAccount.js";
+import { countText, formatNumber, t } from "./i18n.js";
 
 // /?u=me: the Profile tab. Signed in: opens the person's own page (sign-in returns here too).
 // Signed out: shows what a profile has, with the sign-in button.
@@ -34,18 +35,18 @@ function GuestPage() {
             <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8.5" r="3.8" /><path d="M4.8 20a7.2 7.2 0 0 1 14.4 0" /></svg>
           </span>
           <div className="author-text">
-            <h1>Your profile</h1>
-            <span>You are not signed in</span>
+            <h1>{t("Your profile", "Твой профиль")}</h1>
+            <span>{t("You are not signed in", "Ты не в аккаунте")}</span>
           </div>
         </div>
         <dl className="author-stats">
-          <div><dt><StatIcon kind="view" />Views</dt><dd>0</dd></div>
-          <div><dt><StatIcon kind="download" />Downloads</dt><dd>0</dd></div>
+          <div><dt><StatIcon kind="view" />{t("Views", "Просмотры")}</dt><dd>0</dd></div>
+          <div><dt><StatIcon kind="download" />{t("Downloads", "Скачивания")}</dt><dd>0</dd></div>
         </dl>
         <div className="guest-sign-in">
-          <p>Sign in to add clips and see how many views and downloads they get.</p>
+          <p>{t("Sign in to add clips and see how many views and downloads they get.", "Войди, чтобы добавлять клипы и видеть, сколько у них просмотров и скачиваний.")}</p>
           {error && <p className="export-error" role="alert">{error}</p>}
-          <button type="button" onClick={continueWithGoogle} disabled={busy || !supabase}>Continue with Google</button>
+          <button type="button" onClick={continueWithGoogle} disabled={busy || !supabase}>{t("Continue with Google", "Войти через Google")}</button>
         </div>
       </main>
       <BottomBar account={null} active="profile" />
@@ -117,7 +118,7 @@ export function Author({ id }) {
     try {
       await navigator.clipboard.writeText(url);
     } catch {
-      window.prompt("Copy the link", url);
+      window.prompt(t("Copy the link", "Скопируй ссылку"), url);
     }
     track("author_link_copied", { author: id, own: account?.id === id });
     setCopied(true);
@@ -127,8 +128,8 @@ export function Author({ id }) {
 
   // Visitors see only numbers above zero; the author sees everything.
   const own = account?.id === id;
-  const boxes = totals ? [["view", "Views", totals.views], ["download", "Downloads", totals.downloads]].filter(([, , number]) => own || number > 0) : [];
-  const message = failed ? "This page could not be loaded. Try again." : author === null ? "There is no such author." : "";
+  const boxes = totals ? [["view", t("Views", "Просмотры"), totals.views], ["download", t("Downloads", "Скачивания"), totals.downloads]].filter(([, , number]) => own || number > 0) : [];
+  const message = failed ? t("This page could not be loaded. Try again.", "Страница не загрузилась. Попробуй ещё раз.") : author === null ? t("There is no such author.", "Такого автора нет.") : "";
 
   return (
     <div className={"lib" + (own ? " own-page" : "")}>
@@ -144,20 +145,20 @@ export function Author({ id }) {
                 <h1>{author.nickname}</h1>
                 {count != null && <span>{countText(count, "clip")}</span>}
               </div>
-              <button className="pill" type="button" onClick={copyLink}>{copied ? "Copied" : "Copy link"}</button>
+              <button className="pill" type="button" onClick={copyLink}>{copied ? t("Copied", "Скопировано") : t("Copy link", "Ссылка")}</button>
             </div>
             {boxes.length > 0 && (
               <dl className="author-stats">
-                {boxes.map(([kind, label, number]) => <div key={kind}><dt><StatIcon kind={kind} />{label}</dt><dd>{Number(number).toLocaleString("en-US")}</dd></div>)}
+                {boxes.map(([kind, label, number]) => <div key={kind}><dt><StatIcon kind={kind} />{label}</dt><dd>{formatNumber(number)}</dd></div>)}
               </dl>
             )}
-            {!loading && clips.length === 0 && <p className="lib-none">No clips yet.</p>}
+            {!loading && clips.length === 0 && <p className="lib-none">{t("No clips yet.", "Клипов пока нет.")}</p>}
             <div className="lib-grid">
               {clips.map((clip) => (
                 <ClipCard key={clip.path} clip={clip} stats={stats[clip.path]} zeros={own} showAuthor={false} context="author" onTag={(tag) => searchLibrary("#" + tag)} />
               ))}
             </div>
-            {more && <button className="author-more" type="button" disabled={loading} onClick={() => load(clips.length)}>{loading ? "Loading…" : "More clips"}</button>}
+            {more && <button className="author-more" type="button" disabled={loading} onClick={() => load(clips.length)}>{loading ? t("Loading…", "Загрузка…") : t("More clips", "Ещё клипы")}</button>}
           </>
         )}
       </main>

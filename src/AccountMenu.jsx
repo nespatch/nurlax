@@ -1,12 +1,13 @@
 import { useEffect, useRef, useState } from "react";
 import { authorHref } from "./share.jsx";
+import { t } from "./i18n.js";
 
 const NICK = /^[\p{L}\p{N}_.\- ]{2,24}$/u;
 
 export function nicknameOf(user) {
   if (!user) return "";
   const meta = user.user_metadata || {};
-  return meta.nickname || meta.full_name || meta.name || (user.email || "").split("@")[0] || "User";
+  return meta.nickname || meta.full_name || meta.name || (user.email || "").split("@")[0] || t("User", "Пользователь");
 }
 
 export function pictureOf(user) {
@@ -72,9 +73,9 @@ export function AccountMenu({ supabase, account, onSignIn, onNickname }) {
 
   if (!account) {
     return (
-      <button className="top-link sign-in" type="button" aria-label="Sign in" onClick={onSignIn}>
+      <button className="top-link sign-in" type="button" aria-label={t("Sign in", "Войти")} onClick={onSignIn}>
         <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8.5" r="3.8" /><path d="M4.8 20a7.2 7.2 0 0 1 14.4 0" /></svg>
-        <span>Sign in</span>
+        <span>{t("Sign in", "Войти")}</span>
       </button>
     );
   }
@@ -87,7 +88,7 @@ export function AccountMenu({ supabase, account, onSignIn, onNickname }) {
     event.preventDefault();
     if (!supabase || !changed) return;
     if (!valid) {
-      setState("2–24 letters, numbers, spaces, _ . -");
+      setState(t("2–24 letters, numbers, spaces, _ . -", "2–24 символа: буквы, цифры, пробел, _ . -"));
       return;
     }
     setState("saving");
@@ -101,7 +102,7 @@ export function AccountMenu({ supabase, account, onSignIn, onNickname }) {
       .from("profiles")
       .upsert({ id: account.id, nickname: value, avatar_url: pictureOf(account) || null, updated_at: new Date().toISOString() });
     if (profileError) {
-      setState("Saved to your account, but not to your public profile: " + profileError.message);
+      setState(t("Saved to your account, but not to your public profile: ", "Сохранено в аккаунте, но не в публичном профиле: ") + profileError.message);
       return;
     }
     onNickname?.(account.id, value);
@@ -138,7 +139,7 @@ export function AccountMenu({ supabase, account, onSignIn, onNickname }) {
       <button
         className="account-button"
         type="button"
-        aria-label="Account"
+        aria-label={t("Account", "Аккаунт")}
         aria-expanded={open}
         onClick={() => setOpen((value) => !value)}
       >
@@ -151,7 +152,7 @@ export function AccountMenu({ supabase, account, onSignIn, onNickname }) {
           className="account-menu"
           ref={menuRef}
           role="dialog"
-          aria-label="Account"
+          aria-label={t("Account", "Аккаунт")}
           onTouchStart={onTouchStart}
           onTouchMove={onTouchMove}
           onTouchEnd={onTouchEnd}
@@ -166,10 +167,10 @@ export function AccountMenu({ supabase, account, onSignIn, onNickname }) {
           </div>
           <a className="account-page" href={authorHref(account.id)}>
             <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8.5" r="3.8" /><path d="M4.8 20a7.2 7.2 0 0 1 14.4 0" /></svg>
-            My page
+            {t("My page", "Моя страница")}
           </a>
           <form className="account-nick" onSubmit={save}>
-            <label htmlFor="account-nick">Nickname</label>
+            <label htmlFor="account-nick">{t("Nickname", "Никнейм")}</label>
             <div>
               <input
                 id="account-nick"
@@ -180,15 +181,15 @@ export function AccountMenu({ supabase, account, onSignIn, onNickname }) {
                 onChange={(event) => { setNick(event.target.value); setState(""); }}
               />
               <button type="submit" disabled={!changed || state === "saving"}>
-                {state === "saving" ? "Saving…" : "Save"}
+                {state === "saving" ? t("Saving…", "Сохраняем…") : t("Save", "Сохранить")}
               </button>
             </div>
-            {state === "saved" && <small className="account-ok">Saved</small>}
+            {state === "saved" && <small className="account-ok">{t("Saved", "Сохранено")}</small>}
             {state && state !== "saving" && state !== "saved" && <small className="export-error">{state}</small>}
           </form>
           <button className="account-out" type="button" onClick={signOut}>
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 4h3a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-3" /><path d="M10 17l-5-5 5-5" /><path d="M5 12h11" /></svg>
-            Sign out
+            {t("Sign out", "Выйти")}
           </button>
         </div>
         </>

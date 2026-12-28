@@ -1,10 +1,11 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { supabase } from "./supabase.js";
+import { t } from "./i18n.js";
 
 // Starts Google sign-in. After it the page returns to returnTo, or to the current URL.
 export function useGoogleSignIn({ message = "", returnTo } = {}) {
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState(supabase ? message : "Sign-in is not connected yet.");
+  const [error, setError] = useState(supabase ? message : t("Sign-in is not connected yet.", "Вход ещё не подключён."));
 
   async function continueWithGoogle() {
     setBusy(true);
@@ -22,20 +23,41 @@ export function useGoogleSignIn({ message = "", returnTo } = {}) {
   return { busy, error, continueWithGoogle };
 }
 
-// Google sign-in dialog.
-export function SignInSheet({ message = "", returnTo, onClose }) {
+const GoogleMark = () => (
+  <svg viewBox="0 0 48 48" aria-hidden="true">
+    <path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z" />
+    <path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z" />
+    <path fill="#FBBC05" d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z" />
+    <path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z" />
+  </svg>
+);
+
+// Google sign-in dialog: a sheet from the bottom on phones, a centred card on larger screens.
+// upload: it was opened by the Upload button, so it says why an account is needed.
+export function SignInSheet({ message = "", upload = false, returnTo, onClose }) {
   const { busy, error, continueWithGoogle } = useGoogleSignIn({ message, returnTo });
 
+  useEffect(() => {
+    const onKey = (event) => { if (event.key === "Escape" && !busy) onClose(); };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [busy, onClose]);
+
   return (
-    <div className="export-sheet" role="presentation" onClick={() => { if (!busy) onClose(); }}>
-      <div className="export-card" onClick={(event) => event.stopPropagation()}>
-        <h2>Sign in</h2>
-        <p>Use Google. The first time this creates your account.</p>
-        {error && <p className="export-error">{error}</p>}
-        <div className="export-actions">
-          <button type="button" onClick={onClose} disabled={busy}>Cancel</button>
-          <button className="export" type="button" onClick={continueWithGoogle} disabled={busy || !supabase}>Continue with Google</button>
-        </div>
+    <div className="signin-shade" role="presentation" onClick={() => { if (!busy) onClose(); }}>
+      <div className="signin-card" role="dialog" aria-modal="true" aria-labelledby="signin-title" onClick={(event) => event.stopPropagation()}>
+        <img src="/logo.png" alt="nurlax" width="88" height="24" />
+        <h2 id="signin-title">{upload ? t("Sign in to upload", "Войди, чтобы загрузить") : t("Sign in", "Вход")}</h2>
+        <p>{upload
+          ? t("Everything is ready. After you sign in, the upload goes on by itself.", "Всё готово. После входа загрузка продолжится сама.")
+          : t("Upload clips and see how many views and downloads they get.", "Загружай клипы и смотри, сколько у них просмотров и скачиваний.")}</p>
+        {error && <p className="signin-error" role="alert">{error}</p>}
+        <button className="signin-google" type="button" autoFocus onClick={continueWithGoogle} disabled={busy || !supabase}>
+          <GoogleMark />
+          {busy ? t("Opening Google…", "Открываем Google…") : t("Continue with Google", "Войти через Google")}
+        </button>
+        <button className="signin-later" type="button" onClick={onClose} disabled={busy}>{t("Not now", "Не сейчас")}</button>
+        <small>{t("No account yet? It is created when you first sign in.", "Нет аккаунта? Он создастся при первом входе.")}</small>
       </div>
     </div>
   );

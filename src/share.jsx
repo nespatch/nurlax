@@ -4,6 +4,7 @@ import { mediaUrl } from "./media.js";
 import { isAdVisit, track } from "./analytics.js";
 import { countClip } from "./stats.js";
 import { dateNow } from "./mp4date.js";
+import { t } from "./i18n.js";
 
 // Public address of the site: shared links always point here, even when shared from localhost or a preview build.
 export const SITE_URL = "https://www.nurlax.xyz";
@@ -97,7 +98,7 @@ export function ShareButton({ path, title, label = false }) {
     try {
       await navigator.clipboard.writeText(url);
     } catch {
-      window.prompt("Copy the link", url);
+      window.prompt(t("Copy the link", "Скопируй ссылку"), url);
     }
     track("clip_shared", { clip: path, via: "copy" });
     setCopied(true);
@@ -105,7 +106,7 @@ export function ShareButton({ path, title, label = false }) {
     timer.current = setTimeout(() => setCopied(false), 1600);
   }
 
-  const text = copied ? "Copied" : "Share";
+  const text = copied ? t("Copied", "Скопировано") : t("Share", "Поделиться");
   return (
     <button type="button" className={(label ? "pill" : "icon-btn") + (copied ? " done" : "")} onClick={share} aria-label={text} title={text}>
       {copied ? <CheckIcon /> : <ShareIcon />}
@@ -134,17 +135,20 @@ function OpenInBrowserHint({ path, onClose }) {
       await navigator.clipboard.writeText(url);
       setCopied(true);
     } catch {
-      window.prompt("Скопируйте ссылку", url);
+      window.prompt(t("Copy the link", "Скопируй ссылку"), url);
     }
   }
   return createPortal(
     <div className="inapp-hint" role="dialog" aria-modal="true" onClick={onClose}>
       <div className="inapp-hint-box" onClick={(e) => e.stopPropagation()}>
-        <b>Откройте в Safari, чтобы скачать</b>
-        <p>Это приложение не умеет сохранять видео. Нажмите <span className="inapp-dots">•••</span> в правом верхнем углу, выберите <b>Открыть в браузере</b> и снова нажмите кнопку скачивания.</p>
-        <button type="button" className="inapp-hint-main" onClick={() => openInSafari(path)}>Открыть в Safari</button>
-        <button type="button" className="inapp-hint-alt" onClick={copy}>{copied ? "Ссылка скопирована — вставьте её в Safari" : "Скопировать ссылку"}</button>
-        <button type="button" className="inapp-hint-alt" onClick={onClose}>Закрыть</button>
+        <b>{t("Open in Safari to download", "Открой в Safari, чтобы скачать")}</b>
+        {t(
+          <p>This app cannot save videos. Tap <span className="inapp-dots">•••</span> in the top right corner, choose <b>Open in browser</b> and tap Download again.</p>,
+          <p>Это приложение не умеет сохранять видео. Нажми <span className="inapp-dots">•••</span> в правом верхнем углу, выбери <b>Открыть в браузере</b> и снова нажми «Скачать».</p>
+        )}
+        <button type="button" className="inapp-hint-main" onClick={() => openInSafari(path)}>{t("Open in Safari", "Открыть в Safari")}</button>
+        <button type="button" className="inapp-hint-alt" onClick={copy}>{copied ? t("Link copied. Paste it in Safari", "Ссылка скопирована, вставь её в Safari") : t("Copy link", "Скопировать ссылку")}</button>
+        <button type="button" className="inapp-hint-alt" onClick={onClose}>{t("Close", "Закрыть")}</button>
       </div>
     </div>,
     document.body
@@ -285,7 +289,10 @@ export function DownloadButton({ path, title, tags = [], label = false, classNam
     saveFile();
   }
 
-  const text = stage === "loading" ? "Loading…" : stage === "ready" ? "Save" : stage === "done" ? "Done" : "Download";
+  const text = stage === "loading" ? t("Loading…", "Загрузка…")
+    : stage === "ready" ? t("Save", "Сохранить")
+    : stage === "done" ? t("Done", "Готово")
+    : t("Download", "Скачать");
   return (
     <>
       <a className={(className || (label ? "pill" : "icon-btn")) + (stage === "ready" || stage === "done" ? " done" : "")} href={href} download={fileName(title)} aria-label={text} aria-busy={stage === "loading"} title={text} onClick={onClick}>

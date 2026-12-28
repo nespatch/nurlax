@@ -1,4 +1,5 @@
 import { ALL_FORMATS, BlobSource, BufferTarget, Conversion, Input, Mp4OutputFormat, Output, Quality } from "mediabunny";
+import { t } from "./i18n.js";
 
 // Close to HandBrake's "Fast 1080p30" preset, but with a target bitrate instead of RF 22:
 //   browser encoders at a constant quantizer made files several times larger than x264.
@@ -56,9 +57,9 @@ export async function trimVideo(file, start, end) {
     audio: { codec: "aac", quality: AUDIO_QUALITY, numberOfChannels: 2, forceTranscode: true },
     trim: { start, end },
   });
-  if (!conversion.isValid) throw new Error("This video cannot be converted in this browser.");
+  if (!conversion.isValid) throw new Error(t("This video cannot be converted in this browser.", "Этот браузер не может обработать это видео."));
   await conversion.execute();
   const buffer = output.target.buffer;
-  if (!buffer) throw new Error("The clip is empty.");
+  if (!buffer) throw new Error(t("The clip is empty.", "Клип получился пустым."));
   return new Blob([buffer], { type: "video/mp4" });
 }

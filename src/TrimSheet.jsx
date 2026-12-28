@@ -1,11 +1,12 @@
 import { useEffect, useRef, useState } from "react";
+import { t } from "./i18n.js";
 
 export const MAX_CLIP_SECONDS = 15;
 const DEFAULT_SECONDS = 5; // initial selection; the edges can stretch it up to MAX
 const MAX = MAX_CLIP_SECONDS;
 const MIN = 0.3;
 
-function stamp(seconds) {
+export function stamp(seconds) {
   const total = Math.max(0, Math.round(seconds));
   return Math.floor(total / 60) + ":" + String(total % 60).padStart(2, "0");
 }
@@ -140,25 +141,25 @@ export function TrimSheet({ file, url, duration, initialHashtags = "", onClose, 
     const title = name.trim();
     const hashtagss = hashtags.trim();
     if (!title) {
-      setError("Name the clip.");
+      setError(t("Name the clip.", "Назови клип."));
       return;
     }
     if (!hashtagss) {
-      setError("Add hashtags for the clip.");
+      setError(t("Add hashtags for the clip.", "Добавь хештеги."));
       return;
     }
     if (end - start > MAX + 0.02) {
-      setError("Keep the clip within " + MAX + " seconds.");
+      setError(t("Keep the clip within " + MAX + " seconds.", "Клип должен быть не длиннее " + MAX + " секунд."));
       return;
     }
     setBusy(true);
     setError("");
     try {
-      await onSend({ file, start, end, name: title, hashtags: hashtagss });
+      await onSend({ parts: [{ file, start, end }], name: title, hashtags: hashtagss });
     } catch (err) {
-      setError(err.message || "The clip could not be uploaded.");
-      setBusy(false);
+      setError(err.message || t("The clip could not be uploaded.", "Не удалось загрузить клип."));
     }
+    setBusy(false); // still open: the sign-in window is on top, or it failed
   }
 
   function togglePlay() {
@@ -194,14 +195,14 @@ export function TrimSheet({ file, url, duration, initialHashtags = "", onClose, 
 
   return (
     <div className="trim-sheet" role="presentation">
-      <div className="trim-card" role="dialog" aria-modal="true" aria-label="New clip">
+      <div className="trim-card" role="dialog" aria-modal="true" aria-label={t("New clip", "Новый клип")}>
         <header className="trim-top">
-          <button className="trim-x" type="button" onClick={onClose} disabled={busy} aria-label="Cancel">
+          <button className="trim-x" type="button" onClick={onClose} disabled={busy} aria-label={t("Cancel", "Отмена")}>
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18" /></svg>
           </button>
-          <h2>New clip</h2>
+          <h2>{t("New clip", "Новый клип")}</h2>
           <button className={"trim-send" + (ready ? " ready" : "")} type="button" onClick={send} disabled={busy}>
-            {busy ? "Uploading…" : "Upload"}
+            {busy ? t("Uploading…", "Загрузка…") : t("Upload", "Загрузить")}
           </button>
         </header>
 
@@ -224,19 +225,19 @@ export function TrimSheet({ file, url, duration, initialHashtags = "", onClose, 
               <i className="trim-handle right" onPointerDown={(event) => onDown(event, "end")} />
             </div>
           </div>
-          <p className="trim-hint"><b>{stamp(end - start)}</b> selected · up to {stamp(MAX)}. Drag the edges or the frame.</p>
+          <p className="trim-hint"><b>{stamp(end - start)}</b> {t(`selected · up to ${stamp(MAX)}. Drag the edges or the frame.`, `выбрано · максимум ${stamp(MAX)}. Двигай края или рамку.`)}</p>
 
           <label className="trim-field">
-            <span>Title</span>
-            <input value={name} placeholder="What happens in the clip" onChange={(event) => setName(event.target.value)} maxLength={80} disabled={busy} enterKeyHint="next" />
+            <span>{t("Title", "Название")}</span>
+            <input value={name} placeholder={t("What happens in the clip", "Что происходит в клипе")} onChange={(event) => setName(event.target.value)} maxLength={80} disabled={busy} enterKeyHint="next" />
           </label>
           <label className="trim-field">
-            <span>Hashtags</span>
+            <span>{t("Hashtags", "Хештеги")}</span>
             <input value={hashtags} placeholder="#funny #reaction" onChange={(event) => setHashtags(event.target.value)} maxLength={120} disabled={busy} enterKeyHint="done" autoCapitalize="none" />
           </label>
 
           {error && <p className="export-error">{error}</p>}
-          <p className="trim-rights">By uploading, you confirm you own the rights to this clip and allow anyone on nurlax to use it in their videos.</p>
+          <p className="trim-rights">{t("By uploading, you confirm you own the rights to this clip and allow anyone on nurlax to use it in their videos.", "Загружая клип, ты подтверждаешь, что у тебя есть права на него, и разрешаешь всем на nurlax использовать его в своих видео.")}</p>
         </div>
       </div>
     </div>
@@ -252,14 +253,14 @@ export function measureVideo(file) {
       const duration = video.duration;
       if (!Number.isFinite(duration) || duration <= 0) {
         URL.revokeObjectURL(url);
-        reject(new Error("This video has no length."));
+        reject(new Error(t("This video has no length.", "Не удалось узнать длину видео.")));
         return;
       }
       resolve({ url, duration });
     };
     video.onerror = () => {
       URL.revokeObjectURL(url);
-      reject(new Error("This video could not be opened."));
+      reject(new Error(t("This video could not be opened.", "Не удалось открыть видео.")));
     };
     video.src = url;
   });

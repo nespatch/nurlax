@@ -16,7 +16,8 @@
 //   download_tapped   { same as clip_downloaded, in_app }   every tap on Download, finished or not
 //   clip_downloaded   { clip, title, tags: [...], url, source: "feed" | "search" | "hashtag" | "extra" | "author" | "watch" }   only after the clip was really fetched and saved (iPhone: an action was chosen in the share sheet); extra = the row under a search that found little
 //   clip_download_inapp { same as clip_downloaded }   Download tapped inside TikTok/Instagram on iPhone (sent to Safari instead)
-//   upload_clicked    { signed_in, source: "button" | "empty_search" | "few_search" }   →   upload_started { seconds, mb }   →   clip_uploaded { clip, seconds, tags }
+//   upload_clicked    { signed_in, source: "button" | "empty_search" | "few_search" }   →   upload_started { files, seconds, mb, signed_in }   →   clip_uploaded { clip, seconds, tags } for every clip
+//   upload_sign_in_asked { clips }   signed out: the clips are cut and wait for Google sign-in   →   upload_resumed { clips, signed_in }   the person is back
 //   signed_in / signed_out
 //   tab_clicked       { tab: "home" | "profile", signed_in }   the bar at the bottom on phones
 //   author_link_copied { author, own }   "Copy link" on an author page; own = the author did it

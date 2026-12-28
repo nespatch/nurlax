@@ -1,5 +1,6 @@
 // Client for the Cloudflare search Worker (/worker). No models run in the browser.
 import { supabase } from "./supabase.js";
+import { t } from "./i18n.js";
 
 const API = (import.meta.env.VITE_SEARCH_API_URL || "").replace(/\/$/, "");
 
@@ -13,13 +14,13 @@ async function token() {
 // Signed-in calls carry the user's token; search also works without one.
 async function call(route, init = {}, { needsAccount = false } = {}) {
   const value = await token();
-  if (!value && needsAccount) throw new Error("Sign in first.");
+  if (!value && needsAccount) throw new Error(t("Sign in first.", "Сначала войди в аккаунт."));
   const res = await fetch(API + route, {
     ...init,
     headers: { ...(init.headers || {}), ...(value ? { Authorization: "Bearer " + value } : {}) },
   });
   const body = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(body.error || "Search service error " + res.status);
+  if (!res.ok) throw new Error(body.error || t("Server error ", "Ошибка сервера ") + res.status);
   return body;
 }
 

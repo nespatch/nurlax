@@ -12,6 +12,7 @@ import { DownloadButton, LIBRARY_ACCOUNT, ShareButton, authorHref } from "./shar
 import { countClip } from "./stats.js";
 import { useAccount } from "./useAccount.js";
 import { SignInSheet } from "./SignInSheet.jsx";
+import { t } from "./i18n.js";
 
 // Watch page for a shared link (/?v=<path>): one player, open to everyone, no sign-in needed.
 export function Watch({ path }) {
@@ -31,7 +32,7 @@ export function Watch({ path }) {
     supabase.rpc("clip_by_path", { clip_path: path }).then(({ data, error }) => {
       if (error) console.warn("clip_by_path failed (was supabase/watch.sql run?):", error.message);
       const row = Array.isArray(data) ? data[0] : null;
-      setInfo({ title: row?.title || "Untitled clip", nickname: row?.nickname || "" });
+      setInfo({ title: row?.title || t("Untitled clip", "Клип без названия"), nickname: row?.nickname || "" });
     });
     supabase.from("videos").select("tags").eq("path", path).maybeSingle().then(({ data, error }) => {
       if (error) console.warn("loading clip tags failed:", error.message);
@@ -55,7 +56,7 @@ export function Watch({ path }) {
       </TopBar>
       <main className="lib-inner watch">
         {missing
-          ? <div className="watch-missing">This clip is no longer available.</div>
+          ? <div className="watch-missing">{t("This clip is no longer available.", "Этого клипа больше нет.")}</div>
           : <Player src={url} onMissing={() => setMissing(true)} />}
         <div className="watch-meta">
           <div className="watch-text">
@@ -75,12 +76,12 @@ export function Watch({ path }) {
           </div>
           {!missing && (
             <div className="watch-actions">
-              <ShareButton path={path} title={info?.title || "Clip"} label />
+              <ShareButton path={path} title={info?.title || t("Clip", "Клип")} label />
               <DownloadButton path={path} title={info?.title || "clip"} tags={tags} label context={{ source: "watch" }} />
             </div>
           )}
         </div>
-        <a className="watch-more" href="/">More moments</a>
+        <a className="watch-more" href="/">{t("More clips", "Больше клипов")}</a>
       </main>
       <BottomBar account={account} />
       {signIn !== null && <SignInSheet message={signIn} onClose={() => setSignIn(null)} />}

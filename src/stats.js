@@ -37,7 +37,3 @@ export async function authorStats(id) {
   if (error) throw error;
   return data[0];
 }
-
-export function countText(number, word) {
-  return Number(number).toLocaleString("en-US") + " " + word + (Number(number) === 1 ? "" : "s");
-}

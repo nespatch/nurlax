@@ -9,7 +9,9 @@ import { Author, MyPage } from "./Author.jsx";
 import { authorFromUrl, takeFromMark, watchPathFromUrl } from "./share.jsx";
 import "./index.css";
 import { initAnalytics, isAdVisit, recordAdVisit, setCameFrom, track, trackTimeOnSite } from "./analytics.js";
+import { LANG } from "./i18n.js";
 
+document.documentElement.lang = LANG;
 initAnalytics();
 const fromAd = isAdVisit(); // before the mark is removed from the address
 const cameFrom = takeFromMark() || (fromAd ? "tiktok_ad" : "");
