@@ -1,6 +1,6 @@
 // Product analytics (PostHog). Turned on only when VITE_POSTHOG_KEY is set in .env.
 // Events (the whole list, keep it small).
-// Main funnel: site_visited → feed_loaded → feed_engaged → clips_seen → download_tapped → clip_downloaded (or clip_download_inapp).
+// Main funnel: site_visited → feed_loaded → feed_engaged → clips_seen → download_tapped → clip_downloaded (or clip_download_inapp, clip_download_failed).
 //   site_visited      { page: "library" | "watch" | "author" }                  once per page load ($pageview is captured too)
 //   feed_loaded       { clips, ms, context: "feed" | "search" }   the first clips arrived, once per page load; ms = since the page was opened
 //   feed_failed       { message, ms, context }            the clips could not be loaded
@@ -14,7 +14,11 @@
 //                     { query, results, extra }   what was typed, how many clips it found, what the row shows ("bmw m5" | "feed" = the main feed or a mix)
 //   clip_viewed       { clip, source: "library_sound", context: "feed" | "search" | "hashtag" | "extra" | "author" }   sound turned on
 //   download_tapped   { same as clip_downloaded, in_app }   every tap on Download, finished or not
-//   clip_downloaded   { clip, title, tags: [...], url, source: "feed" | "search" | "hashtag" | "extra" | "author" | "watch" }   only after the clip was really fetched and saved (iPhone: an action was chosen in the share sheet); extra = the row under a search that found little
+//   clip_downloaded   { clip, title, tags: [...], url, source: "feed" | "search" | "hashtag" | "extra" | "author" | "watch", how }   extra = the row under a search that found little
+//                     how: "share" (iPhone: an action was chosen in the share sheet) | "file" (fetched by the page and handed to the browser) |
+//                     "link" (the browser got the plain link: the file was there, but the page cannot see whether it was saved);
+//                     link also has reason: "webview" | "fetch_failed" | "share_failed" | "no_share", check: "ok" | "unknown"
+//   clip_download_failed { same as clip_downloaded, reason, check: "http_404" | "offline" | … }   the plain link had nothing to give
 //   clip_download_inapp { same as clip_downloaded }   Download tapped inside TikTok/Instagram on iPhone (sent to Safari instead)
 //   upload_clicked    { signed_in, source: "button" | "empty_search" | "few_search" }   →   upload_started { files, seconds, mb, signed_in }   →   clip_uploaded { clip, seconds, tags } for every clip
 //   upload_sign_in_asked { clips }   signed out: the clips are cut and wait for Google sign-in   →   upload_resumed { clips, signed_in }   the person is back

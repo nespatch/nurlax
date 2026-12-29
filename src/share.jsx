@@ -60,8 +60,12 @@ export function watchPathFromUrl() {
   return /^[\w-]+\/[^/]+\.mp4$/.test(path) && !path.includes("..") ? path : "";
 }
 
-function fileName(title) {
-  return (String(title || "clip").replace(/[\\/:*?"<>|]+/g, " ").trim().slice(0, 80) || "clip") + ".mp4";
+// Many clips share a title ("clip"), and Chrome on Android stops to ask about every file name it already has,
+// so the end of the upload time from the path makes the name unique.
+function fileName(title, path) {
+  const name = String(title || "clip").replace(/[\\/:*?"<>|]+/g, " ").trim().slice(0, 80) || "clip";
+  const id = /\/(\d+)-/.exec(path)?.[1].slice(-8);
+  return name + (id ? " " + id : "") + ".mp4";
 }
 
 const ShareIcon = () => (
@@ -179,7 +183,7 @@ function shareableFile(path, title, parts) {
   const ext = path.split(".").pop().toLowerCase();
   const type = PHOTO_TYPES[ext];
   if (!IS_IOS || IN_APP_IOS || !type || !navigator.canShare) return null;
-  const file = new File(parts, fileName(title).replace(/mp4$/, ext), { type });
+  const file = new File(parts, fileName(title, path).replace(/mp4$/, ext), { type });
   return navigator.canShare({ files: [file] }) ? file : null;
 }
 
@@ -197,8 +201,19 @@ function saveBlob(blob, name) {
   setTimeout(() => URL.revokeObjectURL(link.href), 60_000);
 }
 
-// Download. It is counted only once it really happened: the clip is fetched by the page, saved, and then counted.
-// Where that is impossible (web views, a failed fetch) the plain link is used and only download_tapped is sent.
+// Before a plain link is counted: is the file there? "ok" | "unknown" (the page could not ask, the link may still work) | an error.
+async function checkLink(path) {
+  try {
+    const res = await fetch(mediaUrl(path), { method: "HEAD", cache: "no-store" });
+    return res.ok ? "ok" : "http_" + res.status;
+  } catch {
+    return navigator.onLine === false ? "offline" : "unknown";
+  }
+}
+
+// Download. It is counted when the clip was fetched and handed over to be saved ("share", "file").
+// Where the page cannot do that (web views, a failed fetch) the browser gets the plain link ("link"): what it does with it
+// is invisible to the page, so it is counted when the file is there to download. Only a closed share sheet leaves a tap without a second event.
 // On iPhone the clip is fetched first and handed to the share sheet ("Save Video"). iOS opens the sheet only shortly
 // after a tap, so when the clip took too long to load the button turns into "Save" and waits for one more tap.
 export function DownloadButton({ path, title, tags = [], label = false, className = "", context = {} }) {
@@ -208,13 +223,22 @@ export function DownloadButton({ path, title, tags = [], label = false, classNam
   const busy = useRef(false);
   const timer = useRef(0);
   useEffect(() => () => clearTimeout(timer.current), []);
-  const href = mediaUrl(path, { download: fileName(title) });
+  const href = mediaUrl(path, { download: fileName(title, path) });
   // Lets us tell in PostHog which clip it was: name, hashtags and a link to open it.
   const details = { clip: path, title, tags: tags || [], url: clipLink(path), ...context };
 
-  function downloaded() {
-    track("clip_downloaded", details);
+  function downloaded(how, extra) {
+    track("clip_downloaded", { ...details, how, ...extra });
     countClip(path, "download");
+  }
+
+  // Counts a download through the plain link. false: there is nothing to download.
+  async function countLink(reason) {
+    const check = await checkLink(path);
+    const there = check === "ok" || check === "unknown";
+    if (there) downloaded("link", { reason, check });
+    else track("clip_download_failed", { ...details, reason, check });
+    return there;
   }
 
   async function saveToPhotos() {
@@ -231,7 +255,7 @@ export function DownloadButton({ path, title, tags = [], label = false, classNam
       }
       await navigator.share({ files: [loaded.current.file] });
       loaded.current = null;
-      downloaded();
+      downloaded("share");
       // iOS says nothing after "Save Video", so the button does.
       setStage("done");
       clearTimeout(timer.current);
@@ -243,7 +267,7 @@ export function DownloadButton({ path, title, tags = [], label = false, classNam
         // Could not load or share it: the usual download into Files.
         loaded.current = null;
         setStage("idle");
-        window.location.href = href;
+        if (await countLink("share_failed")) window.location.href = href;
       }
     } finally {
       busy.current = false;
@@ -256,10 +280,10 @@ export function DownloadButton({ path, title, tags = [], label = false, classNam
     try {
       const res = await fetch(mediaUrl(path));
       if (!res.ok) throw new Error("Storage error " + res.status);
-      saveBlob(await res.blob(), fileName(title));
-      downloaded();
+      saveBlob(await res.blob(), fileName(title, path));
+      downloaded("file");
     } catch {
-      window.location.href = href;
+      if (await countLink("fetch_failed")) window.location.href = href;
     } finally {
       setStage("idle");
       busy.current = false;
@@ -284,7 +308,10 @@ export function DownloadButton({ path, title, tags = [], label = false, classNam
       saveToPhotos();
       return;
     }
-    if (IS_IOS || WEB_VIEW) return; // the plain link
+    if (IS_IOS || WEB_VIEW) { // the plain link
+      countLink(WEB_VIEW ? "webview" : "no_share");
+      return;
+    }
     e.preventDefault();
     saveFile();
   }
@@ -295,7 +322,7 @@ export function DownloadButton({ path, title, tags = [], label = false, classNam
     : t("Download", "Скачать");
   return (
     <>
-      <a className={(className || (label ? "pill" : "icon-btn")) + (stage === "ready" || stage === "done" ? " done" : "")} href={href} download={fileName(title)} aria-label={text} aria-busy={stage === "loading"} title={text} onClick={onClick}>
+      <a className={(className || (label ? "pill" : "icon-btn")) + (stage === "ready" || stage === "done" ? " done" : "")} href={href} download={fileName(title, path)} aria-label={text} aria-busy={stage === "loading"} title={text} onClick={onClick}>
         {stage === "done" ? <CheckIcon /> : <DownloadIcon />}
         {label && <span>{text}</span>}
       </a>
