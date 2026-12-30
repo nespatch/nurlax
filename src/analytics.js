@@ -1,14 +1,15 @@
 // Product analytics (PostHog). Turned on only when VITE_POSTHOG_KEY is set in .env.
 // Events (the whole list, keep it small).
 // Main funnel: site_visited → feed_loaded → feed_engaged → clips_seen → download_tapped → clip_downloaded (or clip_download_inapp, clip_download_failed).
-//   site_visited      { page: "library" | "watch" | "author" }                  once per page load ($pageview is captured too)
+//   site_visited      { page: "library" | "watch" | "author" }                  once per visit (a PostHog session): Profile, Home and other pages that load anew are not new visits; $pageview counts every load
 //   feed_loaded       { clips, ms, context: "feed" | "search" }   the first clips arrived, once per page load; ms = since the page was opened
-//   feed_failed       { message, ms, context }            the clips could not be loaded
+//   feed_failed       { message, kind: "network" | "server", ms, context }   the person was told that the clips could not be loaded
+//                     (a very slow connection too: feed_loaded can still follow). Such a search is not logged as search_performed.
 //   feed_engaged      { how: "scroll" | "tap", ms }       the first scroll or tap on the library, once per page load
 //   clips_seen        { count: 3 | 10 | 20 }              that many different clips were at least half on screen
-//   time_on_site      { seconds: 5 | 15 | 30 | 60 }       the page has been open and visible that long
+//   time_on_site      { seconds: 5 | 15 | 30 | 60 }       the site has been open and visible that long, all pages of the visit together
 //   feed_scrolled     { page, search }                     the next page of clips was loaded (how deep people scroll)
-//   search_performed  { query, results, mode: "keywords" }
+//   search_performed  { query, results, mode: "keywords" }   "Search" was pressed or a hashtag tapped; query = exactly what was typed
 //   hashtag_clicked   { tag }
 //   extra_shown → extra_more_clicked   the row of other clips under a poor search
 //                     { query, results, extra }   what was typed, how many clips it found, what the row shows ("bmw m5" | "feed" = the main feed or a mix)
@@ -82,14 +83,40 @@ export function recordAdVisit() {
   try { posthog.startSessionRecording(); } catch { /* ignore */ }
 }
 
-// time_on_site: counts only the seconds when the page is visible.
+// The current visit: { id: PostHog's session, seconds: how long the site was visible }. Shared by all page loads of the visit.
+const VISIT_KEY = "nurlax-visit";
+let visit = null;
+
+function saveVisit() {
+  try { localStorage.setItem(VISIT_KEY, JSON.stringify(visit)); } catch { /* storage is blocked */ }
+}
+
+export function trackVisit(page) {
+  if (!enabled) return;
+  let saved = null;
+  try { saved = JSON.parse(localStorage.getItem(VISIT_KEY)); } catch { /* storage is blocked */ }
+  let id = "";
+  try { id = posthog.get_session_id(); } catch { /* ignore */ }
+  if (id && saved?.id === id) {
+    visit = { id, seconds: Number(saved.seconds) || 0 };
+    return;
+  }
+  visit = { id, seconds: 0 };
+  saveVisit();
+  track("site_visited", { page });
+}
+
+// time_on_site: counts only the seconds when the page is visible. Called after trackVisit.
 export function trackTimeOnSite() {
   if (!enabled) return;
-  const marks = [5, 15, 30, 60];
-  let seconds = 0;
+  let { seconds } = visit;
+  const marks = [5, 15, 30, 60].filter((mark) => mark > seconds);
+  if (!marks.length) return;
   const timer = setInterval(() => {
     if (document.visibilityState !== "visible") return;
     seconds += 1;
+    visit.seconds = seconds;
+    saveVisit();
     if (seconds < marks[0]) return;
     track("time_on_site", { seconds: marks.shift() });
     if (!marks.length) clearInterval(timer);

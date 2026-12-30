@@ -26,3 +26,7 @@ posthog
 *.njsproj
 *.sln
 *.sw?
+
+# Telegram downloader (local only)
+scripts/telegram*
+scripts/__pycache__

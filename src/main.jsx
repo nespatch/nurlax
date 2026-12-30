@@ -8,7 +8,7 @@ import { Watch } from "./Watch.jsx";
 import { Author, MyPage } from "./Author.jsx";
 import { authorFromUrl, takeFromMark, watchPathFromUrl } from "./share.jsx";
 import "./index.css";
-import { initAnalytics, isAdVisit, recordAdVisit, setCameFrom, track, trackTimeOnSite } from "./analytics.js";
+import { initAnalytics, isAdVisit, recordAdVisit, setCameFrom, trackTimeOnSite, trackVisit } from "./analytics.js";
 import { LANG } from "./i18n.js";
 
 document.documentElement.lang = LANG;
@@ -17,11 +17,11 @@ const fromAd = isAdVisit(); // before the mark is removed from the address
 const cameFrom = takeFromMark() || (fromAd ? "tiktok_ad" : "");
 if (cameFrom) setCameFrom(cameFrom);
 recordAdVisit();
-trackTimeOnSite();
 
 const watchPath = watchPathFromUrl();
 const authorId = authorFromUrl();
-track("site_visited", { page: watchPath ? "watch" : authorId ? "author" : "library" });
+trackVisit(watchPath ? "watch" : authorId ? "author" : "library");
+trackTimeOnSite();
 
 createRoot(document.getElementById("root")).render(
   <StrictMode>

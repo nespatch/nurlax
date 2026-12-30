@@ -10,14 +10,15 @@ import { authorStats, clipStats } from "./stats.js";
 import { useAccount } from "./useAccount.js";
 import { countText, formatNumber, t } from "./i18n.js";
 
-// /?u=me: the Profile tab. Signed in: opens the person's own page (sign-in returns here too).
+// /?u=me: the Profile tab. Signed in: the person's own page (sign-in returns here too).
 // Signed out: shows what a profile has, with the sign-in button.
 export function MyPage() {
   const { account, ready } = useAccount();
   useEffect(() => {
-    if (ready && account) window.location.replace(authorHref(account.id));
+    if (ready && account) window.history.replaceState(null, "", authorHref(account.id));
   }, [account, ready]);
-  return ready && !account ? <GuestPage /> : <div className="lib" />;
+  if (!ready) return <div className="lib" />;
+  return account ? <Author id={account.id} /> : <GuestPage />;
 }
 
 function GuestPage() {

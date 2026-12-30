@@ -241,6 +241,27 @@ export function DownloadButton({ path, title, tags = [], label = false, classNam
     return there;
   }
 
+  function showDone() {
+    setStage("done");
+    clearTimeout(timer.current);
+    timer.current = setTimeout(() => setStage((now) => (now === "done" ? "idle" : now)), 2500);
+  }
+
+  // The browser is already following the plain link (web views). "Done" here means that the file is there and was handed
+  // to the browser: the page cannot see it being saved. More taps are ignored meanwhile, so the clip is not saved twice.
+  async function followLink(reason) {
+    busy.current = true;
+    setStage("loading");
+    try {
+      if (await countLink(reason)) {
+        showDone();
+        await new Promise((resolve) => setTimeout(resolve, 2500));
+      } else setStage("idle");
+    } finally {
+      busy.current = false;
+    }
+  }
+
   async function saveToPhotos() {
     if (busy.current) return;
     busy.current = true;
@@ -256,10 +277,7 @@ export function DownloadButton({ path, title, tags = [], label = false, classNam
       await navigator.share({ files: [loaded.current.file] });
       loaded.current = null;
       downloaded("share");
-      // iOS says nothing after "Save Video", so the button does.
-      setStage("done");
-      clearTimeout(timer.current);
-      timer.current = setTimeout(() => setStage((now) => (now === "done" ? "idle" : now)), 2500);
+      showDone(); // iOS says nothing after "Save Video", so the button does
     } catch (err) {
       if (loaded.current && err.name === "AbortError") setStage("idle"); // closed the sheet
       else if (loaded.current && err.name === "NotAllowedError") setStage("ready"); // too long since the tap
@@ -309,7 +327,7 @@ export function DownloadButton({ path, title, tags = [], label = false, classNam
       return;
     }
     if (IS_IOS || WEB_VIEW) { // the plain link
-      countLink(WEB_VIEW ? "webview" : "no_share");
+      followLink(WEB_VIEW ? "webview" : "no_share");
       return;
     }
     e.preventDefault();

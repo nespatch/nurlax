@@ -3,7 +3,6 @@ import "@fontsource/inter/400.css";
 import "@fontsource/inter/500.css";
 import "@fontsource/inter/600.css";
 import { supabase } from "./supabase.js";
-import { trimVideo } from "./trim.js";
 import { mediaUrl, removeMedia, uploadMedia } from "./media.js";
 import { track } from "./analytics.js";
 import { AccountMenu, nicknameOf } from "./AccountMenu.jsx";
@@ -12,11 +11,13 @@ import { /* extractAudio, */ ingestClip, searchApiEnabled /* , searchClips */ } 
 import { BatchSheet, MAX_FILES, ResumeSheet } from "./BatchSheet.jsx";
 import { dropPending, savePending, takePending } from "./pendingUpload.js";
 import { countClip } from "./stats.js";
+import { spellings, wordsOf } from "./searchWords.js";
 import { useAccount } from "./useAccount.js";
 import { SignInSheet } from "./SignInSheet.jsx";
 import { BottomBar } from "./BottomBar.jsx";
 import { TelegramLink } from "./TelegramLink.jsx";
 import { EmptySearch } from "./EmptySearch.jsx";
+import { LoadFailed, failureKind } from "./LoadFailed.jsx";
 import { DownloadButton, IN_APP_IOS, LIBRARY_ACCOUNT, ShareButton, StatIcon, authorHref } from "./share.jsx";
 import { countText, t } from "./i18n.js";
 
@@ -25,65 +26,77 @@ const SKELETONS = 12;
 let resumeChecked = false; // waiting clips are looked for once per page load
 let feedLogged = false; // feed_loaded is sent once per page load
 
-function clipFrom(path, title, author = null, userId = null, tags = []) {
-  return { path, url: mediaUrl(path), name: title, author, userId, tags: tags || [] };
+// The video cutter is half of the site's code and only uploads need it, so it is loaded when "Add clip" is pressed.
+const loadTrimmer = () => import("./trim.js");
+
+async function trimmer() {
+  try {
+    return await loadTrimmer();
+  } catch {
+    throw new Error(t("The video cutter did not load. Check your internet, reload the page and try again.", "Обрезка видео не загрузилась. Проверь интернет, обнови страницу и попробуй ещё раз."));
+  }
+}
+
+function clipFrom(path, title, userId = null, tags = []) {
+  return { path, url: mediaUrl(path), name: title, userId, tags: tags || [] };
 }
 
 const PAGE = 48;
 const FEW = 50; // a search with fewer clips than this gets a row of other clips under it
 const INVITE = 12; // a search with fewer clips than this ends with an invitation to add your own
 const EXTRA = 8; // clips in that row
-
-// Keywords: letters/digits only, so they are safe inside the PostgREST filter. "#bmw" = hashtag only.
-function wordsOf(query) {
-  const term = query.trim().replace(/[%_]/g, "");
-  return [...new Set((term.toLowerCase().match(/#?[\p{L}\p{N}_-]+/gu) || []))].slice(0, 5);
-}
+const SLOW = 10000; // ms without an answer before the page says that the connection is the problem
 
 // The main feed is newest first, but every day it starts from another place: the clips that were on top go down,
 // and after the last clip it goes on from the first. Neighbours stay together, so shots of one car are not split.
-let feedStart = null; // { total, start }, a promise: the same for as long as the page is open
-
-function startOfFeed() {
-  feedStart ||= supabase.from("videos").select("path", { count: "exact", head: true }).then(({ count, error }) => {
-    if (error) feedStart = null; // try again next time
-    const total = count || 0;
-    const day = Math.floor(Date.now() / 86400000);
-    // Steps of 0.618 of the list (golden ratio) never land near the places of the last days.
-    return { total, start: Math.floor(((day * 0.618034) % 1) * total) };
-  });
-  return feedStart;
-}
+// The first page is asked for without knowing how many clips there are: that would be one more request to wait for.
+// FEED_SIZE is a little less than the real number and only spreads the days over the feed; raise it when the library has grown a lot.
+const FEED_SIZE = 1700;
+let feed = null; // { start, total }: the same for as long as the page is open
 
 // One page of the main feed.
 async function fetchFeed(from, size = PAGE) {
-  const { total, start } = await startOfFeed();
-  if (!total) return fetchClips([], from, size);
+  let page = null; // the page from its beginning to the last clip of the list
+  if (!feed) {
+    const day = Math.floor(Date.now() / 86400000);
+    // Steps of 0.618 of the list (golden ratio) never land near the places of the last days.
+    let start = Math.floor(((day * 0.618034) % 1) * FEED_SIZE);
+    try {
+      page = await fetchClips([], start + from, size, "", true);
+    } catch (err) {
+      if (err.code !== "PGRST103") throw err;
+      start = 0; // there are fewer clips than that
+      page = await fetchClips([], from, size, "", true);
+    }
+    feed = { start, total: page.count };
+  }
+  const { start, total } = feed;
   const take = Math.min(size, total - from);
   if (take <= 0) return { clips: [], count: total, more: false };
   const at = (start + from) % total;
   const first = Math.min(take, total - at);
-  const parts = await Promise.all([fetchClips([], at, first), first < take ? fetchClips([], 0, take - first) : { clips: [] }]);
-  return { clips: parts.flatMap((part) => part.clips), count: total, more: from + take < total };
+  const [head, tail] = await Promise.all([page || fetchClips([], at, first), first < take ? fetchClips([], 0, take - first) : { clips: [] }]);
+  return { clips: [...head.clips.slice(0, first), ...tail.clips], count: total, more: from + take < total };
 }
 
-// Rows of videos → clips with their authors.
-async function withAuthors(rows) {
-  const ids = [...new Set(rows.map((item) => item.user_id).filter(Boolean))];
-  const authors = {};
-  if (ids.length) {
-    const { data: people } = await supabase.from("profiles").select("id, nickname, avatar_url").in("id", ids);
-    (people || []).forEach((person) => { authors[person.id] = { nickname: person.nickname, avatar: person.avatar_url }; });
-  }
-  return rows.map((item) => clipFrom(item.path, item.title, authors[item.user_id] || null, item.user_id, item.tags));
+// Nicknames under the clips, loaded after the clips are on screen. Clips of the library account are not signed.
+const nicknames = new Map(); // user id -> nickname, "" = none
+
+async function loadNicknames(clips) {
+  const ids = [...new Set(clips.map((clip) => clip.userId))].filter((id) => id && id !== LIBRARY_ACCOUNT && !nicknames.has(id));
+  if (!ids.length) return false;
+  const { data, error } = await supabase.from("profiles").select("id, nickname").in("id", ids);
+  if (error) return false;
+  ids.forEach((id) => nicknames.set(id, data.find((person) => person.id === id)?.nickname || ""));
+  return true;
 }
 
-// One page of clips, newest first, with the total count (first page only) and authors filled in.
+// One page of clips, newest first, with the total count (the first page, or when asked for).
 // author: only this user's clips.
-export async function fetchClips(words, from, size = PAGE, author = "") {
+export async function fetchClips(words, from, size = PAGE, author = "", counted = from === 0 && size === PAGE) {
   let request = supabase
     .from("videos")
-    .select("title, path, user_id, tags", from === 0 && size === PAGE ? { count: "exact" } : undefined)
+    .select("title, path, user_id, tags", counted ? { count: "exact" } : undefined)
     .order("created_at", { ascending: false })
     .order("path", { ascending: true }) // tie-break: bulk uploads share timestamps, pages must not overlap
     .range(from, from + size - 1);
@@ -93,13 +106,14 @@ export async function fetchClips(words, from, size = PAGE, author = "") {
   for (const word of words) {
     const tag = word.replace(/^#/, "");
     if (!tag) continue;
-    request = word.startsWith("#")
-      ? request.ilike("tags_text", "% " + tag + "%")
-      : request.or('tags_text.ilike."* ' + tag + '*",title.ilike.*' + tag + "*");
+    request = request.or(spellings(tag).flatMap((name) => [
+      'tags_text.ilike."* ' + name + '*"',
+      ...(word.startsWith("#") ? [] : ["title.ilike.*" + name + "*"]),
+    ]).join(","));
   }
   const { data, count, error } = await request;
   if (error) throw error;
-  const clips = await withAuthors(data || []);
+  const clips = (data || []).map((item) => clipFrom(item.path, item.title, item.user_id, item.tags));
   return { clips, count: count ?? null, more: (data || []).length === size };
 }
 
@@ -155,20 +169,63 @@ export function TopBar({ account, onSignIn, onNickname, onUpload, children }) {
 }
 
 // The full-width search field under the header. Enter submits (the watch page uses that to go to results).
-export function SearchBox({ value, onChange, onSubmit, inputRef, autoFocus = false }) {
+// On phones a tap on it opens a search screen: the field on top of an empty page (.search-open in index.css), nothing is unloaded.
+// It has its own step in the browser history, so the phone's Back button closes it instead of leaving the site.
+// onCancel: the screen was closed without searching.
+export function SearchBox({ value, onChange, onSubmit, onCancel, inputRef, autoFocus = false }) {
   const ownRef = useRef(null);
   const fieldRef = inputRef || ownRef;
+  const [open, setOpen] = useState(false);
+  const afterClose = useRef(null); // what to do when the history step is gone
+  const cancelRef = useRef(null);
+  cancelRef.current = onCancel || (() => onChange(""));
+
+  function openScreen() {
+    if (open || !window.matchMedia("(max-width: 639px)").matches) return;
+    window.history.pushState({ search: true }, "");
+    setOpen(true);
+  }
+
+  // The history step is removed first: going back would cancel a page that "after" starts to load.
+  function closeScreen(after) {
+    afterClose.current = after;
+    window.history.back();
+  }
+
+  useEffect(() => {
+    if (!open) return undefined;
+    const onBack = () => {
+      const after = afterClose.current || cancelRef.current;
+      afterClose.current = null;
+      fieldRef.current?.blur();
+      setOpen(false);
+      after();
+    };
+    window.addEventListener("popstate", onBack);
+    document.body.classList.add("search-open");
+    playback.hold(true);
+    return () => {
+      window.removeEventListener("popstate", onBack);
+      document.body.classList.remove("search-open");
+      playback.hold(false);
+    };
+  }, [open]);
 
   function submit(event) {
     event.preventDefault();
     if (!value.trim()) return fieldRef.current?.focus(); // nothing typed yet: open the keyboard instead
     fieldRef.current?.blur(); // hides the phone keyboard so the results are visible
-    onSubmit?.(value);
+    if (open) closeScreen(() => onSubmit?.(value));
+    else onSubmit?.(value);
   }
 
   return (
-    <form className="lib-search" role="search" onSubmit={submit}>
-      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5" /><path d="m20 20-4.2-4.2" /></svg>
+    <form className="lib-search" role="search" onSubmit={submit} onKeyDown={(event) => { if (open && event.key === "Escape") closeScreen(null); }}>
+      {open && (
+        <button type="button" className="lib-search-back" aria-label={t("Back", "Назад")} onClick={() => closeScreen(null)}>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12H5M11 6l-6 6 6 6" /></svg>
+        </button>
+      )}
       <input
         ref={fieldRef}
         type="search"
@@ -177,6 +234,7 @@ export function SearchBox({ value, onChange, onSubmit, inputRef, autoFocus = fal
         enterKeyHint="search"
         autoFocus={autoFocus}
         value={value}
+        onFocus={openScreen}
         onChange={(event) => onChange(event.target.value)}
       />
       {value && (
@@ -184,7 +242,10 @@ export function SearchBox({ value, onChange, onSubmit, inputRef, autoFocus = fal
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 7l10 10M17 7 7 17" /></svg>
         </button>
       )}
-      <button type="submit" className="lib-search-go">{t("Search", "Найти")}</button>
+      <button type="submit" className="lib-search-go">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5" /><path d="m20 20-4.2-4.2" /></svg>
+        <span>{t("Search", "Найти")}</span>
+      </button>
     </form>
   );
 }
@@ -193,13 +254,19 @@ export function SearchBox({ value, onChange, onSubmit, inputRef, autoFocus = fal
 export function Library() {
   const { account, ready } = useAccount();
   const [query, setQuery] = useState(() => new URLSearchParams(window.location.search).get("q") || "");
+  const [typed, setTyped] = useState(query); // what is in the search field; query = what was searched for
   const [clips, setClips] = useState([]);
   const [loading, setLoading] = useState(true);
   const [total, setTotal] = useState(null);
   const [more, setMore] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
   const [extra, setExtra] = useState(null); // { words, clips }: the row under a search that found little
+  const [, showNicknames] = useState(0); // they are kept in "nicknames"
+  const [failed, setFailed] = useState(""); // "network" | "server": the clips could not be loaded
+  const [moreFailed, setMoreFailed] = useState(false); // the next page could not be loaded
+  const [attempt, setAttempt] = useState(0); // "Try again" was pressed
   const listRef = useRef({ words: [], id: 0, busy: false }); // the list being shown, for loading its next pages
+  const loggedSearch = useRef(""); // the last search sent to the statistics
   const endRef = useRef(null);
   const [draft, setDraft] = useState(null); // { items: [{ file, url, duration }], batch, hashtags }
   const [signIn, setSignIn] = useState(null);
@@ -212,7 +279,7 @@ export function Library() {
   const [notice, setNotice] = useState("");
   const draftTagsRef = useRef(""); // hashtags to start the next upload with
 
-  // Search (debounced) when there is a query, the main feed otherwise.
+  // Search when there is a query (it starts with "Search", not with every letter: people finish what they wanted to type), the main feed otherwise.
   useEffect(() => {
     if (!ready) return undefined;
     if (!supabase) {
@@ -224,37 +291,56 @@ export function Library() {
     const term = query.trim().replace(/[%_]/g, "");
     const words = wordsOf(query);
     const aborter = new AbortController();
-    let logTimer = 0;
+    let slowTimer = 0;
     setLoading(true);
+    setFailed("");
+    setMoreFailed(false);
     const handle = setTimeout(async () => {
       const mode = "keywords";
       // Semantic search (embeddings in the Worker) is switched off for now: hashtags and keywords only.
       // if (term && searchApiEnabled) data = await searchClips(term, aborter.signal);
       const id = listRef.current.id + 1;
       listRef.current = { words, id, busy: false };
+      const timing = () => ({ ms: Math.round(performance.now()), context: words.length ? "search" : "feed" });
+      let reported = false;
+      const fail = (kind, message) => {
+        if (cancel) return;
+        if (!reported) track("feed_failed", { message: message.slice(0, 200), kind, ...timing() });
+        reported = true;
+        setClips([]);
+        setTotal(null);
+        setMore(false);
+        setExtra(null);
+        setFailed(kind);
+        setLoading(false);
+      };
+      // The Supabase client repeats a failed request by itself (after 1, 2 and 4 s), and a weak connection can hang for minutes.
+      // The person is told earlier; the request goes on, and if the clips do arrive they replace the message.
+      slowTimer = setTimeout(() => fail("network", "No answer yet"), navigator.onLine === false ? 1500 : SLOW);
       let page;
-      let failure = null;
       try {
         page = words.length ? await fetchClips(words, 0) : await fetchFeed(0);
       } catch (err) {
         console.warn("Loading clips failed:", err);
-        failure = err;
-        page = { clips: [], count: 0, more: false };
+        clearTimeout(slowTimer);
+        fail(failureKind(err), String(err.message || err));
+        return; // not a search without results: nothing is logged as one
       }
+      clearTimeout(slowTimer);
       if (cancel) return;
-      const timing = { ms: Math.round(performance.now()), context: words.length ? "search" : "feed" };
-      if (failure) track("feed_failed", { message: String(failure.message || failure).slice(0, 200), ...timing });
-      else if (!feedLogged) {
+      if (!feedLogged) {
         feedLogged = true;
-        track("feed_loaded", { clips: page.clips.length, ...timing });
+        track("feed_loaded", { clips: page.clips.length, ...timing() });
       }
       setClips(page.clips);
       setTotal(page.count);
       setMore(page.more);
       setExtra(null);
+      setFailed("");
       setLoading(false);
-      // Logged once the person stops typing for a moment, so "c", "ca", "cat" count as one search.
-      if (term) logTimer = setTimeout(() => track("search_performed", { query: term, results: page.count ?? page.clips.length, mode }), 1200);
+      // Loading the same search again (after signing in, for example) is not another search.
+      if (term && term !== loggedSearch.current) track("search_performed", { query: term, results: page.count ?? page.clips.length, mode });
+      loggedSearch.current = term;
       if (words.length && (page.count ?? page.clips.length) < FEW) {
         try {
           const found = await fetchExtra(words, page.clips);
@@ -263,14 +349,47 @@ export function Library() {
           console.warn("Loading other clips failed:", err);
         }
       }
-    }, term ? 350 : 0);
+    }, 0);
     return () => {
       cancel = true;
       aborter.abort();
       clearTimeout(handle);
-      clearTimeout(logTimer);
+      clearTimeout(slowTimer);
     };
-  }, [ready, account, query]);
+  }, [ready, account, query, attempt]);
+
+  useEffect(() => {
+    let live = true;
+    loadNicknames([...clips, ...(extra?.clips || [])]).then((fresh) => { if (live && fresh) showNicknames((number) => number + 1); }).catch(() => {});
+    return () => { live = false; };
+  }, [clips, extra]);
+
+  function search(value) {
+    setTyped(value);
+    if (value !== query) setExtra(null); // the row belongs to the previous search
+    setQuery(value);
+    pageRef.current?.scrollTo({ top: 0 });
+  }
+
+  // "Search" was pressed. The same search again means "try again" when it could not be loaded.
+  function submitSearch(value) {
+    if (failed && value.trim() === query.trim()) setAttempt((number) => number + 1);
+    search(value.trim());
+  }
+
+  // Typing changes nothing on the page; an emptied field brings the main feed back.
+  function onType(value) {
+    setTyped(value);
+    if (!value) setQuery("");
+  }
+
+  // The connection is back: load what could not be loaded.
+  useEffect(() => {
+    if (!failed && !moreFailed) return undefined;
+    const retry = () => (failed ? setAttempt((number) => number + 1) : setMoreFailed(false));
+    window.addEventListener("online", retry);
+    return () => window.removeEventListener("online", retry);
+  }, [failed, moreFailed]);
 
   // Next page when the end of the grid comes near.
   async function loadMore() {
@@ -289,6 +408,7 @@ export function Library() {
       setMore(page.more);
     } catch (err) {
       console.warn("Loading more clips failed:", err);
+      if (listRef.current.id === list.id) setMoreFailed(true); // wait for a tap instead of asking again and again
     } finally {
       list.busy = false;
       if (listRef.current.id === list.id) setLoadingMore(false);
@@ -297,7 +417,7 @@ export function Library() {
 
   useEffect(() => {
     const end = endRef.current;
-    if (!end || !more) return undefined;
+    if (!end || !more || moreFailed) return undefined;
     const observer = new IntersectionObserver((entries) => {
       if (entries.some((entry) => entry.isIntersecting)) loadMore();
     }, { rootMargin: "800px 0px" });
@@ -335,6 +455,7 @@ export function Library() {
   function startUpload(source = "button", hashtags = "") {
     track("upload_clicked", { signed_in: Boolean(account), source });
     draftTagsRef.current = hashtags;
+    loadTrimmer().catch(() => {}); // ready by the time a video is picked
     pickRef.current?.click();
   }
 
@@ -388,7 +509,7 @@ export function Library() {
       const ready = preparedRef.current.get(file);
       const same = ready && ready.start === start && ready.end === end;
       const last = Math.min(end, start + MAX_CLIP_SECONDS);
-      const clip = same ? ready.clip : { blob: await trimVideo(file, start, last), seconds: last - start };
+      const clip = same ? ready.clip : { blob: await (await trimmer()).trimVideo(file, start, last), seconds: last - start };
       preparedRef.current.set(file, { start, end, clip });
       clips.push(clip);
     }
@@ -482,16 +603,14 @@ export function Library() {
   const tagPage = /^#[\p{L}\p{N}_-]+$/u.test(query.trim()) ? query.trim().slice(1).toLowerCase() : "";
   function openTag(tag) {
     track("hashtag_clicked", { tag });
-    setQuery("#" + tag);
-    window.scrollTo({ top: 0, behavior: "smooth" });
+    search("#" + tag);
   }
   // The words of the search as hashtags, to start an upload with.
   function searchTags() {
     return wordsOf(query).map((word) => "#" + word.replace(/^#/, "")).join(" ").slice(0, 120);
   }
   function openExtra() {
-    setQuery(extra.words.join(" "));
-    pageRef.current?.scrollTo({ top: 0 });
+    search(extra.words.join(" "));
   }
   const showSkeleton = !ready || (loading && clips.length === 0);
   const listContext = tagPage ? "hashtag" : searching ? "search" : "feed";
@@ -502,11 +621,9 @@ export function Library() {
         account={account}
         onSignIn={() => { setSignInToUpload(false); setSignIn(""); }}
         onUpload={() => startUpload()}
-        onNickname={(userId, nickname) => setClips((current) => current.map((clip) => (
-          clip.userId === userId ? { ...clip, author: { ...(clip.author || {}), nickname } } : clip
-        )))}
+        onNickname={(userId, nickname) => { nicknames.set(userId, nickname); showNicknames((number) => number + 1); }}
       >
-        <SearchBox value={query} onChange={setQuery} onSubmit={() => pageRef.current?.scrollTo({ top: 0 })} inputRef={searchRef} />
+        <SearchBox value={typed} onChange={onType} onSubmit={submitSearch} onCancel={() => setTyped(query)} inputRef={searchRef} />
       </TopBar>
 
       <main className="lib-inner lib-main">
@@ -515,7 +632,7 @@ export function Library() {
             <span className="tag-head-mark" aria-hidden="true">#</span>
             <div className="tag-head-text">
               <h2 className="ph-mask">#{tagPage}</h2>
-              <span>{loading ? "…" : countText(shown, "clip")}</span>
+              <span>{failed ? "" : loading ? "…" : countText(shown, "clip")}</span>
             </div>
           </div>
         ) : searching && (
@@ -526,10 +643,11 @@ export function Library() {
         )}
         <div className={"lib-grid" + (loading && clips.length > 0 ? " refreshing" : "")} aria-busy={loading}>
           {showSkeleton && Array.from({ length: SKELETONS }, (_, index) => <SkeletonCard key={index} />)}
-          {!showSkeleton && !loading && clips.length === 0 && !searching && (
+          {failed && !loading && <LoadFailed kind={failed} search={query.trim()} onRetry={() => setAttempt((number) => number + 1)} />}
+          {!failed && !showSkeleton && !loading && clips.length === 0 && !searching && (
             <p className="lib-none">{t("No clips yet. Be the first to upload one.", "Клипов пока нет. Загрузи первый.")}</p>
           )}
-          {!showSkeleton && !loading && clips.length === 0 && searching && (
+          {!failed && !showSkeleton && !loading && clips.length === 0 && searching && (
             <EmptySearch
               search={query.trim()}
               onUpload={() => startUpload("empty_search", searchTags())}
@@ -544,6 +662,12 @@ export function Library() {
         {extra && searching && !loading && !more && (
           <ExtraClips search={query.trim()} results={shown} words={extra.words} clips={extra.clips.filter((item) => !clips.some((clip) => clip.path === item.path))} onTag={openTag} onMore={openExtra} />
         )}
+        {moreFailed && !loading && (
+          <div className="more-failed" role="alert">
+            <p>{t("The next clips did not load. Check your internet.", "Следующие клипы не загрузились. Проверь интернет.")}</p>
+            <button className="pill" type="button" onClick={() => setMoreFailed(false)}>{t("Try again", "Попробовать снова")}</button>
+          </div>
+        )}
         {more && !loading && <div ref={endRef} className="lib-end" aria-hidden="true" />}
       </main>
 
@@ -552,7 +676,7 @@ export function Library() {
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14" /></svg>
         <span>{t("Add clip", "Добавить клип")}</span>
       </button>
-      <BottomBar account={account} active="home" onHome={() => { setQuery(""); window.history.replaceState(null, "", "/"); pageRef.current?.scrollTo({ top: 0, behavior: "smooth" }); }} />
+      <BottomBar account={account} active="home" onHome={() => { setTyped(""); setQuery(""); window.history.replaceState(null, "", "/"); pageRef.current?.scrollTo({ top: 0, behavior: "smooth" }); }} />
 
       {draft && !draft.batch && (
         <TrimSheet file={draft.items[0].file} url={draft.items[0].url} duration={draft.items[0].duration} initialHashtags={draft.hashtags} onClose={closeDraft} onSend={submit} />
@@ -599,6 +723,7 @@ const playback = (() => {
   let chosen = null; // the tile whose sound button was pressed last
   let visible = null;
   let near = null;
+  let held = false; // the search screen covers the clips
   const seenClips = new Set(); // clips that were at least half on screen, for clips_seen
   const marks = [3, 10, 20];
 
@@ -632,6 +757,7 @@ const playback = (() => {
   }
 
   function pick() {
+    if (held) return;
     if (chosen && !(seen.get(chosen) > 0)) {
       // The chosen tile scrolled away: silence it and let another one take over.
       chosen.muted = true;
@@ -680,6 +806,12 @@ const playback = (() => {
       pick();
     },
     refresh: () => pick(),
+    // Everything stops while the search screen is open, and the clip on screen goes on after it.
+    hold(on) {
+      held = on;
+      if (on) document.querySelectorAll("video").forEach((video) => video.pause());
+      else pick();
+    },
   };
 })();
 
@@ -690,10 +822,11 @@ function ExtraClips({ search, results, words, clips, onTag, onMore }) {
 
   const details = { query: search, results, extra: name || "feed" };
 
-  // Logged once the person stops typing for a moment, like search_performed.
+  const logged = useRef("");
   useEffect(() => {
-    const timer = setTimeout(() => track("extra_shown", details), 1200);
-    return () => clearTimeout(timer);
+    if (logged.current === search) return;
+    logged.current = search;
+    track("extra_shown", details);
   }, [search]);
 
   function more() {
@@ -799,7 +932,7 @@ export function ClipCard({ clip, onTag, context = "feed", stats = null, zeros = 
   }
 
   const numbers = stats ? [["view", stats.views], ["download", stats.downloads]].filter(([, number]) => zeros || number > 0) : [];
-  const nickname = showAuthor && clip.userId !== LIBRARY_ACCOUNT ? clip.author?.nickname : "";
+  const nickname = showAuthor && clip.userId !== LIBRARY_ACCOUNT ? nicknames.get(clip.userId) : "";
 
   return (
     <article className="clip">
