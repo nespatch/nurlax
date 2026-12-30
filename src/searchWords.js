@@ -33,5 +33,5 @@ export function spellings(word) {
 
 // The hashtags of a new clip: "#bmw, #M5 #" → ["bmw", "m5"]. The same rule as parseTags in worker/src/index.js.
 export function tagsOf(text) {
-  return [...new Set(String(text || "").split(/[\s,]+/).map((tag) => tag.replace(/^#+/, "").toLowerCase()).filter(Boolean))];
+  return [...new Set(String(text || "").split(/[\s,]+/).map((tag) => tag.replace(/^#+/, "").toLowerCase().slice(0, 40)).filter(Boolean))].slice(0, 15);
 }

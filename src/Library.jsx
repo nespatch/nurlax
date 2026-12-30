@@ -17,6 +17,7 @@ import { SignInSheet } from "./SignInSheet.jsx";
 import { BottomBar } from "./BottomBar.jsx";
 import { TelegramLink } from "./TelegramLink.jsx";
 import { EmptySearch } from "./EmptySearch.jsx";
+import { saveClip } from "./EditSheet.jsx";
 import { LoadFailed, failureKind } from "./LoadFailed.jsx";
 import { DownloadButton, IN_APP_IOS, LIBRARY_ACCOUNT, ShareButton, StatIcon, authorHref } from "./share.jsx";
 import { countText, t } from "./i18n.js";
@@ -558,23 +559,34 @@ export function Library() {
   async function sendClip({ blob, seconds }, name, hashtags) {
     const safe = name.replace(/[^\w\-]+/g, " ").trim().slice(0, 60) || "clip";
     const path = account.id + "/" + Date.now() + "-" + safe + ".mp4";
+    const tagList = tagsOf(hashtags);
     await uploadMedia(path, blob);
     if (searchApiEnabled) {
       // The Worker transcribes, embeds and inserts the row.
       // Transcription of uploads is switched off for now (see worker /ingest).
       // const audio = await extractAudio(blob);
       const audio = null;
+      let kept;
       try {
-        await ingestClip({ path, title: name, tags: hashtags, audio });
+        // The Worker wants a title; a clip without one gets it removed right after.
+        kept = await ingestClip({ path, title: name || "clip", tags: hashtags, audio });
       } catch (err) {
         await removeMedia(path).catch(() => {});
         throw err;
+      }
+      const sameTags = (kept.tags || []).join(" ") === tagList.join(" ");
+      if (!sameTags || kept.title !== name) {
+        try {
+          await saveClip(path, { title: name, tags: tagList });
+        } catch (err) {
+          console.warn("Correcting the clip failed (was supabase/edit_clips.sql run?):", err.message);
+          if (!sameTags) setNotice(t("The clip is uploaded, but its hashtags were not saved. Add them in your profile.", "Клип загружен, но хештеги не сохранились. Добавь их в профиле."));
+        }
       }
     } else {
       const { error: rowError } = await supabase.from("videos").insert({ user_id: account.id, title: name, path });
       if (rowError) throw new Error(rowError.message);
     }
-    const tagList = tagsOf(hashtags);
     track("clip_uploaded", { clip: path, seconds: Math.round(seconds * 10) / 10, tags: tagList.length });
     setTotal((count) => (count == null ? count : count + 1));
     nicknames.set(account.id, nicknameOf(account));
@@ -904,7 +916,8 @@ function ClipCaption({ clip, onTag }) {
 // One tile: shows its first frame, plays silently when it is the chosen one; the corner button turns its sound on and off.
 // context: where the card was seen ("feed" | "search" | "hashtag" | "extra" = the row under a poor search | "author"), sent with downloads and plays.
 // stats: { views, downloads } to show under the clip (author page only); zeros: show them even when they are 0.
-export function ClipCard({ clip, onTag, context = "feed", stats = null, zeros = false, showAuthor = true }) {
+// onEdit: shows the "Edit" button (the person's own page).
+export function ClipCard({ clip, onTag, context = "feed", stats = null, zeros = false, showAuthor = true, onEdit }) {
   const [loaded, setLoaded] = useState(false);
   const [loud, setLoud] = useState(false);
   const [near, setNear] = useState(false);
@@ -989,6 +1002,12 @@ export function ClipCard({ clip, onTag, context = "feed", stats = null, zeros = 
         <DownloadButton path={clip.path} title={clip.name} tags={clip.tags} label context={{ source: context }} />
         <ShareButton path={clip.path} title={clip.name} label />
       </div>
+      {onEdit && (
+        <button className="pill clip-edit" type="button" onClick={onEdit}>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20h4L19 9l-4-4L4 16zM13 7l4 4" /></svg>
+          {t("Edit", "Изменить")}
+        </button>
+      )}
     </article>
   );
 }

@@ -1832,6 +1832,7 @@ a.clip-author:hover { text-decoration: underline; }
 .clip-buttons .pill { flex: 1 1 0; min-width: 0; height: 34px; padding: 0 8px; border-color: transparent; background: var(--lib-field); white-space: nowrap; }
 .clip-buttons .pill svg { flex: none; }
 .clip-buttons .pill:hover, .clip-buttons .pill:active { background: #262629; }
+.clip-edit { width: 100%; height: 34px; margin-top: 6px; border-color: transparent; background: var(--lib-field); }
 /* Narrow cards (two columns on a phone): share keeps only its icon */
 @container (max-width: 199px) {
   .clip-buttons button.pill { flex: 0 0 38px; padding: 0; }

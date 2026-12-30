@@ -26,6 +26,7 @@
 //   signed_in / signed_out
 //   tab_clicked       { tab: "home" | "profile", signed_in }   the bar at the bottom on phones
 //   author_sorted     { author, own, sort: "new" | "views" | "downloads" }   the order of clips on an author page was changed
+//   clip_edited       { clip, tags: number }   title or hashtags changed on the person's own page
 //   author_link_copied { author, own }   "Copy link" on an author page; own = the author did it
 //   clip_shared       { clip, via: "system" | "copy" }
 // Where the visit came from, on every event of that session: came_from: "share" (a Share link), "tiktok_ad" (an ad),

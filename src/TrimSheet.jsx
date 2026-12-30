@@ -141,10 +141,6 @@ export function TrimSheet({ file, url, duration, initialHashtags = "", onClose, 
   async function send() {
     const title = name.trim();
     const hashtagss = hashtags.trim();
-    if (!title) {
-      setError(t("Name the clip.", "Назови клип."));
-      return;
-    }
     if (!tagsOf(hashtagss).length) {
       setError(t("Add hashtags for the clip.", "Добавь хештеги."));
       return;
@@ -192,7 +188,7 @@ export function TrimSheet({ file, url, duration, initialHashtags = "", onClose, 
   const left = (start / duration) * 100;
   const width = ((end - start) / duration) * 100;
 
-  const ready = name.trim() && tagsOf(hashtags).length > 0 && !busy;
+  const ready = tagsOf(hashtags).length > 0 && !busy;
 
   return (
     <div className="trim-sheet" role="presentation">
@@ -229,12 +225,12 @@ export function TrimSheet({ file, url, duration, initialHashtags = "", onClose, 
           <p className="trim-hint"><b>{stamp(end - start)}</b> {t(`selected · up to ${stamp(MAX)}. Drag the edges or the frame.`, `выбрано · максимум ${stamp(MAX)}. Двигай края или рамку.`)}</p>
 
           <label className="trim-field">
-            <span>{t("Title", "Название")}</span>
+            <span>{t("Title (optional)", "Название (не обязательно)")}</span>
             <input value={name} placeholder={t("What happens in the clip", "Что происходит в клипе")} onChange={(event) => setName(event.target.value)} maxLength={80} disabled={busy} enterKeyHint="next" />
           </label>
           <label className="trim-field">
             <span>{t("Hashtags", "Хештеги")}</span>
-            <input value={hashtags} placeholder="#funny #reaction" onChange={(event) => setHashtags(event.target.value)} maxLength={120} disabled={busy} enterKeyHint="done" autoCapitalize="none" />
+            <input value={hashtags} placeholder="#funny #reaction" onChange={(event) => setHashtags(event.target.value)} maxLength={300} disabled={busy} enterKeyHint="done" autoCapitalize="none" />
           </label>
 
           {error && <p className="export-error">{error}</p>}

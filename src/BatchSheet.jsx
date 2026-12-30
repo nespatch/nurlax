@@ -24,11 +24,10 @@ export function BatchSheet({ items, initialHashtags = "", onRemove, onClose, onS
   const [progress, setProgress] = useState(null);
   const [error, setError] = useState("");
   const busy = progress !== null;
-  const ready = name.trim() && tagsOf(hashtags).length > 0 && !busy;
+  const ready = tagsOf(hashtags).length > 0 && !busy;
   const long = items.some((item) => item.duration > MAX_CLIP_SECONDS);
 
   async function send() {
-    if (!name.trim()) return setError(t("Name the clips.", "Назови клипы."));
     if (!tagsOf(hashtags).length) return setError(t("Add hashtags for the clips.", "Добавь хештеги."));
     setError("");
     setProgress({ stage: "prepare", index: 0, total: items.length });
@@ -72,12 +71,12 @@ export function BatchSheet({ items, initialHashtags = "", onRemove, onClose, onS
           </div>
           {long && <p className="trim-hint">{t(`Videos longer than ${MAX_CLIP_SECONDS} seconds keep their first ${MAX_CLIP_SECONDS}. To choose the moment, upload such a video on its own.`, `От видео длиннее ${MAX_CLIP_SECONDS} секунд останутся первые ${MAX_CLIP_SECONDS}. Чтобы выбрать момент, загрузи такое видео отдельно.`)}</p>}
           <label className="trim-field">
-            <span>{t("Title for all", "Название для всех")}</span>
+            <span>{t("Title for all (optional)", "Название для всех (не обязательно)")}</span>
             <input value={name} placeholder="BMW M5 F90" onChange={(event) => setName(event.target.value)} maxLength={80} disabled={busy} enterKeyHint="next" />
           </label>
           <label className="trim-field">
             <span>{t("Hashtags for all", "Хештеги для всех")}</span>
-            <input value={hashtags} placeholder="#bmw #m5 #f90" onChange={(event) => setHashtags(event.target.value)} maxLength={120} disabled={busy} enterKeyHint="done" autoCapitalize="none" />
+            <input value={hashtags} placeholder="#bmw #m5 #f90" onChange={(event) => setHashtags(event.target.value)} maxLength={300} disabled={busy} enterKeyHint="done" autoCapitalize="none" />
           </label>
           {error && <p className="export-error" role="alert">{error}</p>}
           <p className="trim-rights">{t("By uploading, you confirm you own the rights to these clips and allow anyone on nurlax to use them in their videos.", "Загружая клипы, ты подтверждаешь, что у тебя есть права на них, и разрешаешь всем на nurlax использовать их в своих видео.")}</p>

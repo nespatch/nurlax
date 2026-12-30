@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { supabase } from "./supabase.js";
 import { track } from "./analytics.js";
 import { Avatar } from "./AccountMenu.jsx";
+import { EditSheet } from "./EditSheet.jsx";
 import { BottomBar } from "./BottomBar.jsx";
 import { ClipCard, PAGE, SearchBox, TopBar, fetchByPaths, fetchClips } from "./Library.jsx";
 import { SITE_URL, StatIcon, authorHref } from "./share.jsx";
@@ -75,6 +76,7 @@ export function Author({ id }) {
   const [failed, setFailed] = useState(false);
   const [signIn, setSignIn] = useState(null);
   const [query, setQuery] = useState("");
+  const [editing, setEditing] = useState(null); // the clip whose title and hashtags are open
   const [copied, setCopied] = useState(false);
   const [sort, setSort] = useState("new"); // the order of the clips on screen
   const [picked, setPicked] = useState("new"); // the pressed button: ahead of sort while clips load
@@ -207,7 +209,7 @@ export function Author({ id }) {
             {note === "sort" && noteText}
             <div className="lib-grid">
               {clips.map((clip) => (
-                <ClipCard key={clip.path} clip={clip} stats={stats[clip.path]} zeros={own} showAuthor={false} context="author" onTag={(tag) => searchLibrary("#" + tag)} />
+                <ClipCard key={clip.path} clip={clip} stats={stats[clip.path]} zeros={own} showAuthor={false} context="author" onEdit={own ? () => setEditing(clip) : undefined} onTag={(tag) => searchLibrary("#" + tag)} />
               ))}
             </div>
             {note === "more" && noteText}
@@ -216,6 +218,16 @@ export function Author({ id }) {
         )}
       </main>
       <BottomBar account={account} active={own ? "profile" : ""} />
+      {editing && (
+        <EditSheet
+          clip={editing}
+          onClose={() => setEditing(null)}
+          onSaved={(saved) => {
+            setClips((current) => current.map((clip) => (clip.path === editing.path ? { ...clip, ...saved } : clip)));
+            setEditing(null);
+          }}
+        />
+      )}
       {signIn !== null && <SignInSheet message={signIn} onClose={() => setSignIn(null)} />}
     </div>
   );
