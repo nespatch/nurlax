@@ -1784,6 +1784,10 @@ button, input { font: inherit; color: inherit; }
 .author-stats div { display: flex; flex-direction: column-reverse; gap: 2px; padding: 12px 14px; border-radius: 8px; background: var(--lib-field); }
 .author-stats dt { display: flex; align-items: center; gap: 6px; color: var(--lib-dim); font-size: 13px; }
 .author-stats dd { margin: 0; font-size: 24px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.author-sort { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 16px; }
+.author-sort button { height: 36px; padding: 0 12px; border: 0; border-radius: 8px; background: var(--lib-field); color: var(--lib-dim); font: inherit; font-size: 13px; font-weight: 600; cursor: pointer; }
+.author-sort button[aria-pressed="true"] { background: var(--lib-text); color: var(--lib-bg); }
+.author-error { margin: 16px 0; color: var(--lib-dim); font-size: 14px; text-align: center; }
 .guest-avatar { flex: none; display: grid; place-items: center; width: 72px; height: 72px; border-radius: 50%; background: var(--lib-field); color: var(--lib-dim); }
 .guest-avatar svg { width: 36px; height: 36px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
 .guest-sign-in { display: grid; gap: 14px; max-width: 420px; }

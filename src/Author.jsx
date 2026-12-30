@@ -3,10 +3,10 @@ import { supabase } from "./supabase.js";
 import { track } from "./analytics.js";
 import { Avatar } from "./AccountMenu.jsx";
 import { BottomBar } from "./BottomBar.jsx";
-import { ClipCard, SearchBox, TopBar, fetchClips } from "./Library.jsx";
+import { ClipCard, PAGE, SearchBox, TopBar, fetchByPaths, fetchClips } from "./Library.jsx";
 import { SITE_URL, StatIcon, authorHref } from "./share.jsx";
 import { SignInSheet, useGoogleSignIn } from "./SignInSheet.jsx";
-import { authorStats, clipStats } from "./stats.js";
+import { authorStats, clipStats, popularPaths } from "./stats.js";
 import { useAccount } from "./useAccount.js";
 import { countText, formatNumber, t } from "./i18n.js";
 
@@ -60,6 +60,8 @@ function searchLibrary(term) {
   window.location.href = value ? "/?q=" + encodeURIComponent(value) : "/";
 }
 
+const SORTS = [["new", t("New", "Новые")], ["views", t("Views", "Просмотры")], ["downloads", t("Downloads", "Скачивания")]];
+
 // Author page (/?u=<user id>): who it is, total views and downloads, and all their clips.
 export function Author({ id }) {
   const { account } = useAccount();
@@ -74,6 +76,11 @@ export function Author({ id }) {
   const [signIn, setSignIn] = useState(null);
   const [query, setQuery] = useState("");
   const [copied, setCopied] = useState(false);
+  const [sort, setSort] = useState("new"); // the order of the clips on screen
+  const [picked, setPicked] = useState("new"); // the pressed button: ahead of sort while clips load
+  const [note, setNote] = useState(""); // where a failed load is reported: "sort" | "more"
+  const place = useRef({ popular: null, at: 0, from: 0 }); // where the next page starts
+  const latest = useRef(0);
   const timer = useRef(0);
 
   useEffect(() => {
@@ -83,7 +90,7 @@ export function Author({ id }) {
       else setAuthor(data);
     });
     authorStats(id).then(setTotals).catch((err) => console.warn("author_stats failed (was supabase/clip_stats.sql run?):", err.message));
-    load(0);
+    load(true);
     return () => clearTimeout(timer.current);
   }, [id]);
 
@@ -91,27 +98,64 @@ export function Author({ id }) {
     if (author) document.title = author.nickname + " · nurlax";
   }, [author]);
 
-  async function load(from) {
+  // One page in the chosen order. By views or downloads: first the clips that have any, then the rest, newest first.
+  // The new order replaces the clips on screen only when it has arrived.
+  async function load(first, order = sort) {
+    const run = ++latest.current;
+    if (first) place.current = { popular: null, at: 0, from: 0 };
+    const next = { ...place.current };
     setLoading(true);
+    setNote("");
     try {
-      const page = await fetchClips([], from, undefined, id);
-      setClips((current) => {
-        const kept = from === 0 ? [] : current;
-        const seen = new Set(kept.map((clip) => clip.path));
-        return [...kept, ...page.clips.filter((clip) => !seen.has(clip.path))];
+      const seen = new Set(first ? [] : clips.map((clip) => clip.path));
+      const fresh = [];
+      const add = (found) => found.forEach((clip) => {
+        if (seen.has(clip.path)) return;
+        seen.add(clip.path);
+        fresh.push(clip);
       });
-      if (from === 0) setCount(page.count);
-      setMore(page.more);
+      let left = true;
+      if (!next.popular) next.popular = order === "new" ? [] : await popularPaths(id, order);
+      while (left && fresh.length < PAGE) {
+        if (next.at < next.popular.length) {
+          add(await fetchByPaths(next.popular.slice(next.at, next.at + PAGE)));
+          next.at += PAGE;
+        } else {
+          const page = await fetchClips([], next.from, undefined, id);
+          add(page.clips);
+          next.from += PAGE;
+          left = page.more;
+          if (page.count != null && run === latest.current) setCount(page.count);
+        }
+      }
+      if (run !== latest.current) return; // another order was chosen meanwhile
+      place.current = next;
+      setSort(order);
+      setClips((current) => (first ? fresh : [...current, ...fresh]));
+      setMore(left);
       // The numbers under the clips are extra: without them the page still works.
-      clipStats(page.clips.map((clip) => clip.path))
-        .then((found) => setStats((current) => ({ ...current, ...found })))
-        .catch((err) => console.warn("Loading clip stats failed:", err.message));
+      const paths = fresh.map((clip) => clip.path);
+      for (let at = 0; at < paths.length; at += PAGE) {
+        clipStats(paths.slice(at, at + PAGE))
+          .then((found) => setStats((current) => ({ ...current, ...found })))
+          .catch((err) => console.warn("Loading clip stats failed:", err.message));
+      }
     } catch (err) {
+      if (run !== latest.current) return;
       console.warn("Loading the author's clips failed:", err);
-      if (from === 0) setFailed(true);
+      if (first && !clips.length) setFailed(true);
+      else setNote(first ? "sort" : "more");
+      setPicked(sort);
     } finally {
-      setLoading(false);
+      if (run === latest.current) setLoading(false);
     }
+  }
+
+  function changeSort(order) {
+    if (order === picked) return;
+    setPicked(order);
+    track("author_sorted", { author: id, own: account?.id === id, sort: order });
+    load(true, order);
   }
 
   async function copyLink() {
@@ -130,6 +174,7 @@ export function Author({ id }) {
   // Visitors see only numbers above zero; the author sees everything.
   const own = account?.id === id;
   const boxes = totals ? [["view", t("Views", "Просмотры"), totals.views], ["download", t("Downloads", "Скачивания"), totals.downloads]].filter(([, , number]) => own || number > 0) : [];
+  const noteText = <p className="author-error" role="alert">{t("The clips did not load. Check your internet and try again.", "Клипы не загрузились. Проверь интернет и попробуй ещё раз.")}</p>;
   const message = failed ? t("This page could not be loaded. Try again.", "Страница не загрузилась. Попробуй ещё раз.") : author === null ? t("There is no such author.", "Такого автора нет.") : "";
 
   return (
@@ -154,12 +199,19 @@ export function Author({ id }) {
               </dl>
             )}
             {!loading && clips.length === 0 && <p className="lib-none">{t("No clips yet.", "Клипов пока нет.")}</p>}
+            {count > 1 && (
+              <div className="author-sort" role="group" aria-label={t("Order of clips", "Порядок клипов")}>
+                {SORTS.map(([order, label]) => <button key={order} type="button" aria-pressed={picked === order} onClick={() => changeSort(order)}>{label}</button>)}
+              </div>
+            )}
+            {note === "sort" && noteText}
             <div className="lib-grid">
               {clips.map((clip) => (
                 <ClipCard key={clip.path} clip={clip} stats={stats[clip.path]} zeros={own} showAuthor={false} context="author" onTag={(tag) => searchLibrary("#" + tag)} />
               ))}
             </div>
-            {more && <button className="author-more" type="button" disabled={loading} onClick={() => load(clips.length)}>{loading ? t("Loading…", "Загрузка…") : t("More clips", "Ещё клипы")}</button>}
+            {note === "more" && noteText}
+            {more && <button className="author-more" type="button" disabled={loading} onClick={() => load(false)}>{loading ? t("Loading…", "Загрузка…") : t("More clips", "Ещё клипы")}</button>}
           </>
         )}
       </main>

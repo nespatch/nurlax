@@ -32,6 +32,21 @@ export async function clipStats(paths) {
   return Object.fromEntries(paths.map((path) => [path, found[path] || { views: 0, downloads: 0 }]));
 }
 
+// Paths of the author's clips that have at least one view (or download), the most popular first. by: "views" | "downloads".
+// Every path starts with its owner's id. The database returns at most 1000 rows: clips past that count as the rest.
+export async function popularPaths(author, by) {
+  const { data, error } = await supabase
+    .from("clip_stats")
+    .select("path")
+    .like("path", author + "/%")
+    .gt(by, 0)
+    .order(by, { ascending: false })
+    .order(by === "views" ? "downloads" : "views", { ascending: false })
+    .order("path", { ascending: false });
+  if (error) throw error;
+  return data.map((row) => row.path);
+}
+
 export async function authorStats(id) {
   const { data, error } = await supabase.rpc("author_stats", { author: id });
   if (error) throw error;

@@ -41,7 +41,7 @@ function clipFrom(path, title, userId = null, tags = []) {
   return { path, url: mediaUrl(path), name: title, userId, tags: tags || [] };
 }
 
-const PAGE = 48;
+export const PAGE = 48;
 const FEW = 50; // a search with fewer clips than this gets a row of other clips under it
 const INVITE = 12; // a search with fewer clips than this ends with an invitation to add your own
 const EXTRA = 8; // clips in that row
@@ -115,6 +115,15 @@ export async function fetchClips(words, from, size = PAGE, author = "", counted 
   if (error) throw error;
   const clips = (data || []).map((item) => clipFrom(item.path, item.title, item.user_id, item.tags));
   return { clips, count: count ?? null, more: (data || []).length === size };
+}
+
+// The clips with these paths, in the order of the paths; deleted ones are left out.
+export async function fetchByPaths(paths) {
+  if (!paths.length) return [];
+  const { data, error } = await supabase.from("videos").select("title, path, user_id, tags").in("path", paths);
+  if (error) throw error;
+  const found = new Map(data.map((item) => [item.path, clipFrom(item.path, item.title, item.user_id, item.tags)]));
+  return paths.map((path) => found.get(path)).filter(Boolean);
 }
 
 // Clips for the row under a search that found little: the same search with words dropped from the end
@@ -341,7 +350,8 @@ export function Library() {
       // Loading the same search again (after signing in, for example) is not another search.
       if (term && term !== loggedSearch.current) track("search_performed", { query: term, results: page.count ?? page.clips.length, mode });
       loggedSearch.current = term;
-      if (words.length && (page.count ?? page.clips.length) < FEW) {
+      // Not under a hashtag: a link to one (/?q=%23m5f10snow) is a collection and shows nothing else.
+      if (words.some((word) => !word.startsWith("#")) && (page.count ?? page.clips.length) < FEW) {
         try {
           const found = await fetchExtra(words, page.clips);
           if (!cancel) setExtra(found);
