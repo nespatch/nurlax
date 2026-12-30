@@ -30,3 +30,8 @@ export function spellings(word) {
   const russian = word.replace("bmw", "бмв").replace(/[a-z]/g, (letter) => CYRILLIC[letter] || letter);
   return russian === word ? [word] : [word, russian];
 }
+
+// The hashtags of a new clip: "#bmw, #M5 #" → ["bmw", "m5"]. The same rule as parseTags in worker/src/index.js.
+export function tagsOf(text) {
+  return [...new Set(String(text || "").split(/[\s,]+/).map((tag) => tag.replace(/^#+/, "").toLowerCase()).filter(Boolean))];
+}

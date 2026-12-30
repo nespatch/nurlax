@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { tagsOf } from "./searchWords.js";
 import { t } from "./i18n.js";
 
 export const MAX_CLIP_SECONDS = 15;
@@ -144,7 +145,7 @@ export function TrimSheet({ file, url, duration, initialHashtags = "", onClose, 
       setError(t("Name the clip.", "Назови клип."));
       return;
     }
-    if (!hashtagss) {
+    if (!tagsOf(hashtagss).length) {
       setError(t("Add hashtags for the clip.", "Добавь хештеги."));
       return;
     }
@@ -191,7 +192,7 @@ export function TrimSheet({ file, url, duration, initialHashtags = "", onClose, 
   const left = (start / duration) * 100;
   const width = ((end - start) / duration) * 100;
 
-  const ready = name.trim() && hashtags.trim() && !busy;
+  const ready = name.trim() && tagsOf(hashtags).length > 0 && !busy;
 
   return (
     <div className="trim-sheet" role="presentation">

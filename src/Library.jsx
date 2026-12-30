@@ -11,7 +11,7 @@ import { /* extractAudio, */ ingestClip, searchApiEnabled /* , searchClips */ } 
 import { BatchSheet, MAX_FILES, ResumeSheet } from "./BatchSheet.jsx";
 import { dropPending, savePending, takePending } from "./pendingUpload.js";
 import { countClip } from "./stats.js";
-import { spellings, wordsOf } from "./searchWords.js";
+import { spellings, tagsOf, wordsOf } from "./searchWords.js";
 import { useAccount } from "./useAccount.js";
 import { SignInSheet } from "./SignInSheet.jsx";
 import { BottomBar } from "./BottomBar.jsx";
@@ -574,10 +574,11 @@ export function Library() {
       const { error: rowError } = await supabase.from("videos").insert({ user_id: account.id, title: name, path });
       if (rowError) throw new Error(rowError.message);
     }
-    const tagList = [...new Set(String(hashtags || "").split(/[\s,]+/).map((tag) => tag.replace(/^#+/, "").toLowerCase()).filter(Boolean))];
+    const tagList = tagsOf(hashtags);
     track("clip_uploaded", { clip: path, seconds: Math.round(seconds * 10) / 10, tags: tagList.length });
     setTotal((count) => (count == null ? count : count + 1));
-    setClips((current) => [clipFrom(path, name, { nickname: nicknameOf(account) }, account.id, tagList), ...current.filter((item) => item.path !== path)]);
+    nicknames.set(account.id, nicknameOf(account));
+    setClips((current) => [clipFrom(path, name, account.id, tagList), ...current.filter((item) => item.path !== path)]);
   }
 
   // Back from Google sign-in: pick up the clips that were waiting for it.

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { MAX_CLIP_SECONDS, stamp } from "./TrimSheet.jsx";
+import { tagsOf } from "./searchWords.js";
 import { countText, t } from "./i18n.js";
 
 export const MAX_FILES = 20;
@@ -23,12 +24,12 @@ export function BatchSheet({ items, initialHashtags = "", onRemove, onClose, onS
   const [progress, setProgress] = useState(null);
   const [error, setError] = useState("");
   const busy = progress !== null;
-  const ready = name.trim() && hashtags.trim() && !busy;
+  const ready = name.trim() && tagsOf(hashtags).length > 0 && !busy;
   const long = items.some((item) => item.duration > MAX_CLIP_SECONDS);
 
   async function send() {
     if (!name.trim()) return setError(t("Name the clips.", "Назови клипы."));
-    if (!hashtags.trim()) return setError(t("Add hashtags for the clips.", "Добавь хештеги."));
+    if (!tagsOf(hashtags).length) return setError(t("Add hashtags for the clips.", "Добавь хештеги."));
     setError("");
     setProgress({ stage: "prepare", index: 0, total: items.length });
     try {
