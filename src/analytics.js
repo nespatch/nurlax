@@ -21,8 +21,9 @@
 //                     link also has reason: "webview" | "fetch_failed" | "share_failed" | "no_share", check: "ok" | "unknown"
 //   clip_download_failed { same as clip_downloaded, reason, check: "http_404" | "offline" | … }   the plain link had nothing to give
 //   clip_download_inapp { same as clip_downloaded }   Download tapped inside TikTok/Instagram on iPhone (sent to Safari instead)
-//   upload_clicked    { signed_in, source: "button" | "empty_search" | "few_search" }   →   upload_started { files, seconds, mb, signed_in }   →   clip_uploaded { clip, seconds, tags } for every clip
+//   upload_clicked    { signed_in, source: "button" | "profile" | "empty_search" | "few_search" }   →   upload_started { files, seconds, mb, signed_in }   →   clip_uploaded { clip, seconds, tags } for every clip
 //   upload_sign_in_asked { clips }   signed out: the clips are cut and wait for Google sign-in   →   upload_resumed { clips, signed_in }   the person is back
+//   sign_in_inapp     { source: "sign_in" | "upload" }   sign-in needed inside TikTok/Instagram and the like (sent to the real browser instead)
 //   signed_in / signed_out
 //   tab_clicked       { tab: "home" | "profile", signed_in }   the bar at the bottom on phones
 //   author_sorted     { author, own, sort: "new" | "views" | "downloads" }   the order of clips on an author page was changed
@@ -30,7 +31,7 @@
 //   author_link_copied { author, own }   "Copy link" on an author page; own = the author did it
 //   clip_shared       { clip, via: "system" | "copy" }
 // Where the visit came from, on every event of that session: came_from: "share" (a Share link), "tiktok_ad" (an ad),
-//   "inapp" | "inapp_ad" (sent to Safari from TikTok/Instagram to download; "_ad" = that person had come from an ad).
+//   "inapp" | "inapp_ad" (sent to Safari or Chrome from TikTok/Instagram to download or sign in; "_ad" = that person had come from an ad).
 //   Safari does not know the visitor of the in-app browser, so this is a new person in PostHog.
 // Whether the visitor has been here before, on every event: returning: true | false, visit_number: 1, 2, 3…,
 //   days_since_last_visit: 0 (earlier the same day), 1, 2… (calendar days; null = the first visit, or the date is not known).

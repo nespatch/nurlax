@@ -3,43 +3,28 @@ import "@fontsource/inter/400.css";
 import "@fontsource/inter/500.css";
 import "@fontsource/inter/600.css";
 import { supabase } from "./supabase.js";
-import { mediaUrl, removeMedia, uploadMedia } from "./media.js";
+import { mediaUrl } from "./media.js";
 import { track } from "./analytics.js";
 import { AccountMenu, nicknameOf } from "./AccountMenu.jsx";
-import { MAX_CLIP_SECONDS, TrimSheet, measureVideo } from "./TrimSheet.jsx";
-import { /* extractAudio, */ ingestClip, searchApiEnabled /* , searchClips */ } from "./searchApi.js";
-import { BatchSheet, MAX_FILES, ResumeSheet } from "./BatchSheet.jsx";
-import { dropPending, savePending, takePending } from "./pendingUpload.js";
+// import { searchApiEnabled, searchClips } from "./searchApi.js";
 import { countClip } from "./stats.js";
 import { markSeen, seenBefore, unseenFirst } from "./seen.js";
-import { spellings, tagsOf, wordsOf } from "./searchWords.js";
+import { spellings, wordsOf } from "./searchWords.js";
 import { useAccount } from "./useAccount.js";
 import { SignInSheet } from "./SignInSheet.jsx";
 import { BottomBar } from "./BottomBar.jsx";
 import { TelegramLink } from "./TelegramLink.jsx";
 import { EmptySearch } from "./EmptySearch.jsx";
-import { saveClip } from "./EditSheet.jsx";
+import { useUpload } from "./useUpload.jsx";
 import { LoadFailed, failureKind } from "./LoadFailed.jsx";
 import { DownloadButton, IN_APP_IOS, LIBRARY_ACCOUNT, ShareButton, StatIcon, authorHref } from "./share.jsx";
 import { countText, t } from "./i18n.js";
 
 const TELEGRAM_URL = "https://t.me/glooptoop";
 const SKELETONS = 12;
-let resumeChecked = false; // waiting clips are looked for once per page load
 let feedLogged = false; // feed_loaded is sent once per page load
 
-// The video cutter is half of the site's code and only uploads need it, so it is loaded when "Add clip" is pressed.
-const loadTrimmer = () => import("./trim.js");
-
-async function trimmer() {
-  try {
-    return await loadTrimmer();
-  } catch {
-    throw new Error(t("The video cutter did not load. Check your internet, reload the page and try again.", "Обрезка видео не загрузилась. Проверь интернет, обнови страницу и попробуй ещё раз."));
-  }
-}
-
-function clipFrom(path, title, userId = null, tags = []) {
+export function clipFrom(path, title, userId = null, tags = []) {
   return { path, url: mediaUrl(path), name: title, userId, tags: tags || [] };
 }
 
@@ -316,16 +301,9 @@ export function Library() {
   const listRef = useRef({ words: [], id: 0, busy: false, order: null, from: 0 }); // the list being shown, for loading its next pages
   const loggedSearch = useRef(""); // the last search sent to the statistics
   const endRef = useRef(null);
-  const [draft, setDraft] = useState(null); // { items: [{ file, url, duration }], batch, hashtags }
   const [signIn, setSignIn] = useState(null);
-  const [signInToUpload, setSignInToUpload] = useState(false); // the sign-in window was opened by Upload
   const searchRef = useRef(null);
   const pageRef = useRef(null); // the scrolling page
-  const pickRef = useRef(null);
-  const preparedRef = useRef(new Map()); // file -> { start, end, clip }: already cut in this window
-  const [pending, setPending] = useState(null); // clips that waited for sign-in
-  const [notice, setNotice] = useState("");
-  const draftTagsRef = useRef(""); // hashtags to start the next upload with
 
   // Search when there is a query (it starts with "Search", not with every letter: people finish what they wanted to type), the main feed otherwise.
   useEffect(() => {
@@ -506,162 +484,16 @@ export function Library() {
     return () => window.removeEventListener("keydown", onKey);
   }, []);
 
-  function startUpload(source = "button", hashtags = "") {
-    track("upload_clicked", { signed_in: Boolean(account), source });
-    draftTagsRef.current = hashtags;
-    loadTrimmer().catch(() => {}); // ready by the time a video is picked
-    pickRef.current?.click();
-  }
-
-  // One video opens the trimming window, several open the common one. Signing in comes later, when the clips are ready.
-  async function onPick(event) {
-    const files = [...(event.target.files || [])];
-    event.target.value = "";
-    if (!files.length) return;
-    const items = [];
-    let problem = "";
-    for (const file of files.slice(0, MAX_FILES)) {
-      try {
-        items.push({ file, ...(await measureVideo(file)) });
-      } catch (err) {
-        problem = err.message;
-      }
-    }
-    const lost = Math.min(files.length, MAX_FILES) - items.length;
-    if (!items.length) return setNotice(problem);
-    if (files.length > MAX_FILES) setNotice(t(`Up to ${MAX_FILES} videos at a time: the first ${MAX_FILES} were taken.`, `За раз можно до ${MAX_FILES} видео: взяли первые ${MAX_FILES}.`));
-    else if (lost) setNotice(t(`Videos that could not be opened: ${lost}.`, `Не удалось открыть видео: ${lost}.`));
-    preparedRef.current = new Map();
-    setDraft({ items, batch: items.length > 1, hashtags: draftTagsRef.current });
-    track("upload_started", {
-      files: items.length,
-      seconds: Math.round(items.reduce((sum, item) => sum + item.duration, 0)),
-      mb: Math.round(items.reduce((sum, item) => sum + item.file.size, 0) / 1e5) / 10,
-      signed_in: Boolean(account),
-    });
-  }
-
-  function closeDraft() {
-    draft?.items.forEach((item) => URL.revokeObjectURL(item.url));
-    preparedRef.current = new Map();
-    setDraft(null);
-  }
-
-  function removeFromDraft(item) {
-    if (draft.items.length === 1) return closeDraft();
-    URL.revokeObjectURL(item.url);
-    setDraft({ ...draft, items: draft.items.filter((other) => other !== item) });
-  }
-
-  // Cuts the clips, then uploads them; signed out: keeps them in the browser and asks to sign in.
-  // parts: [{ file, start, end }]
-  async function submit({ parts, name, hashtags, onProgress }) {
-    const clips = [];
-    for (const [index, { file, start, end }] of parts.entries()) {
-      onProgress?.({ stage: "prepare", index, total: parts.length });
-      // A second try does not cut again, and does not send again what has already gone up.
-      const ready = preparedRef.current.get(file);
-      const same = ready && ready.start === start && ready.end === end;
-      const last = Math.min(end, start + MAX_CLIP_SECONDS);
-      const clip = same ? ready.clip : { blob: await (await trimmer()).trimVideo(file, start, last), seconds: last - start };
-      preparedRef.current.set(file, { start, end, clip });
-      clips.push(clip);
-    }
-    if (account) {
-      await sendClips({ clips, name, hashtags }, onProgress);
-      closeDraft();
-      return;
-    }
-    try {
-      await savePending({ clips, name, hashtags });
-    } catch (err) {
-      console.warn("Keeping the clips for after sign-in failed:", err);
-      throw new Error(t("This browser cannot keep the clips while you sign in. Sign in first, then add them again.", "Браузер не смог сохранить клипы на время входа. Сначала войди, потом добавь их снова."));
-    }
-    track("upload_sign_in_asked", { clips: clips.length });
-    setSignInToUpload(true);
-    setSignIn("");
-  }
-
-  function closeSignIn() {
-    if (signInToUpload) dropPending();
-    setSignInToUpload(false);
-    setSignIn(null);
-  }
-
-  async function sendClips({ clips, name, hashtags }, onProgress) {
-    if (!supabase || !account) throw new Error(t("Sign in before uploading.", "Войди, чтобы загрузить клип."));
-    for (const [index, clip] of clips.entries()) {
-      if (clip.sent) continue;
-      onProgress?.({ stage: "upload", index, total: clips.length });
-      await sendClip(clip, name, hashtags);
-      clip.sent = true;
-    }
-  }
-
-  async function sendClip({ blob, seconds }, name, hashtags) {
-    const safe = name.replace(/[^\w\-]+/g, " ").trim().slice(0, 60) || "clip";
-    const path = account.id + "/" + Date.now() + "-" + safe + ".mp4";
-    const tagList = tagsOf(hashtags);
-    await uploadMedia(path, blob);
-    if (searchApiEnabled) {
-      // The Worker transcribes, embeds and inserts the row.
-      // Transcription of uploads is switched off for now (see worker /ingest).
-      // const audio = await extractAudio(blob);
-      const audio = null;
-      let kept;
-      try {
-        // The Worker wants a title; a clip without one gets it removed right after.
-        kept = await ingestClip({ path, title: name || "clip", tags: hashtags, audio });
-      } catch (err) {
-        await removeMedia(path).catch(() => {});
-        throw err;
-      }
-      const sameTags = (kept.tags || []).join(" ") === tagList.join(" ");
-      if (!sameTags || kept.title !== name) {
-        try {
-          await saveClip(path, { title: name, tags: tagList });
-        } catch (err) {
-          console.warn("Correcting the clip failed (was supabase/edit_clips.sql run?):", err.message);
-          if (!sameTags) setNotice(t("The clip is uploaded, but its hashtags were not saved. Add them in your profile.", "Клип загружен, но хештеги не сохранились. Добавь их в профиле."));
-        }
-      }
-    } else {
-      const { error: rowError } = await supabase.from("videos").insert({ user_id: account.id, title: name, path });
-      if (rowError) throw new Error(rowError.message);
-    }
-    track("clip_uploaded", { clip: path, seconds: Math.round(seconds * 10) / 10, tags: tagList.length });
-    setTotal((count) => (count == null ? count : count + 1));
-    nicknames.set(account.id, nicknameOf(account));
-    setClips((current) => [clipFrom(path, name, account.id, tagList), ...current.filter((item) => item.path !== path)]);
-  }
-
-  // Back from Google sign-in: pick up the clips that were waiting for it.
-  useEffect(() => {
-    if (!ready || !supabase || resumeChecked) return;
-    resumeChecked = true;
-    takePending().then((found) => {
-      if (!found) return;
-      track("upload_resumed", { clips: found.clips.length, signed_in: Boolean(account) });
-      setPending(found);
-    }).catch((err) => console.warn("Reading the waiting clips failed:", err));
-  }, [ready, account]);
-
-  async function resumeSignIn() {
-    try {
-      await savePending(pending);
-      const { error } = await supabase.auth.signInWithOAuth({ provider: "google", options: { redirectTo: window.location.origin + "/" } });
-      if (error) throw error;
-    } catch (err) {
-      setNotice(err.message);
-    }
-  }
-
-  useEffect(() => {
-    if (!notice) return undefined;
-    const timer = setTimeout(() => setNotice(""), 6000);
-    return () => clearTimeout(timer);
-  }, [notice]);
+  const { startUpload, uploadSheets } = useUpload({
+    account,
+    ready,
+    resume: true,
+    onUploaded: ({ path, name, tags }) => {
+      setTotal((count) => (count == null ? count : count + 1));
+      nicknames.set(account.id, nicknameOf(account));
+      setClips((current) => [clipFrom(path, name, account.id, tags), ...current.filter((item) => item.path !== path)]);
+    },
+  });
 
   const searching = query.trim().length > 0;
   const shown = total ?? clips.length;
@@ -685,7 +517,7 @@ export function Library() {
     <div className="lib" ref={pageRef}>
       <TopBar
         account={account}
-        onSignIn={() => { setSignInToUpload(false); setSignIn(""); }}
+        onSignIn={() => setSignIn("")}
         onUpload={() => startUpload()}
         onNickname={(userId, nickname) => { nicknames.set(userId, nickname); showNicknames((number) => number + 1); }}
       >
@@ -737,32 +569,14 @@ export function Library() {
         {more && !loading && <div ref={endRef} className="lib-end" aria-hidden="true" />}
       </main>
 
-      <input ref={pickRef} type="file" accept="video/*" multiple hidden onChange={onPick} />
       <button className="lib-upload" type="button" onClick={() => startUpload()} aria-label={t("Add clip", "Добавить клип")}>
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14" /></svg>
         <span>{t("Add clip", "Добавить клип")}</span>
       </button>
       <BottomBar account={account} active="home" onHome={() => { setTyped(""); setQuery(""); window.history.replaceState(null, "", "/"); pageRef.current?.scrollTo({ top: 0, behavior: "smooth" }); }} />
 
-      {draft && !draft.batch && (
-        <TrimSheet file={draft.items[0].file} url={draft.items[0].url} duration={draft.items[0].duration} initialHashtags={draft.hashtags} onClose={closeDraft} onSend={submit} />
-      )}
-      {draft?.batch && <BatchSheet items={draft.items} initialHashtags={draft.hashtags} onRemove={removeFromDraft} onClose={closeDraft} onSend={submit} />}
-      {pending && (
-        <ResumeSheet
-          pending={pending}
-          signedIn={Boolean(account)}
-          onSend={async (waiting, onProgress) => {
-            await sendClips(waiting, onProgress);
-            setPending(null);
-            setNotice(t("Uploaded: ", "Загружено: ") + countText(waiting.clips.length, "clip"));
-          }}
-          onSignIn={resumeSignIn}
-          onClose={() => setPending(null)}
-        />
-      )}
-      {notice && <p className="lib-notice" role="status">{notice}</p>}
-      {signIn !== null && <SignInSheet message={signIn} upload={signInToUpload} returnTo={signInToUpload ? window.location.origin + "/" : searching ? window.location.origin + "/?q=" + encodeURIComponent(query.trim()) : undefined} onClose={closeSignIn} />}
+      {uploadSheets}
+      {signIn !== null && <SignInSheet message={signIn} returnTo={searching ? window.location.origin + "/?q=" + encodeURIComponent(query.trim()) : undefined} onClose={() => setSignIn(null)} />}
     </div>
   );
 }

@@ -1784,6 +1784,8 @@ button, input { font: inherit; color: inherit; }
 .author-stats div { display: flex; flex-direction: column-reverse; gap: 2px; padding: 12px 14px; border-radius: 8px; background: var(--lib-field); }
 .author-stats dt { display: flex; align-items: center; gap: 6px; color: var(--lib-dim); font-size: 13px; }
 .author-stats dd { margin: 0; font-size: 24px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.author-upload { display: flex; align-items: center; justify-content: center; gap: 8px; width: 100%; max-width: 420px; min-height: 48px; margin: 0 0 24px; border: 0; border-radius: 8px; background: var(--lib-text); color: var(--lib-bg); font: inherit; font-weight: 600; cursor: pointer; }
+.author-upload svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 2.4; stroke-linecap: round; }
 .author-sort { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 16px; }
 .author-sort button { height: 36px; padding: 0 12px; border: 0; border-radius: 8px; background: var(--lib-field); color: var(--lib-dim); font: inherit; font-size: 13px; font-weight: 600; cursor: pointer; }
 .author-sort button[aria-pressed="true"] { background: var(--lib-text); color: var(--lib-bg); }

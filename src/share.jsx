@@ -39,9 +39,10 @@ export function shareLink(path) {
   return clipLink(path) + "&from=share";
 }
 
-// The link that takes a person from an in-app browser to Safari, marked so analytics can tell where they came from.
-function safariLink(path) {
-  return clipLink(path) + "&from=" + (isAdVisit() ? "inapp_ad" : "inapp");
+// A link (it already has a "?") that takes a person from an in-app browser to the real one,
+// marked so analytics can tell where they came from.
+function browserLink(link) {
+  return link + "&from=" + (isAdVisit() ? "inapp_ad" : "inapp");
 }
 
 // The mark of the link the page was opened from ("share", "inapp", "inapp_ad") or "". It is then removed from the address bar,
@@ -125,38 +126,84 @@ export const IN_APP_IOS =
   /iPhone|iPad|iPod/i.test(navigator.userAgent) &&
   /musical_ly|Bytedance|TikTok|Instagram|FBAN|FBAV/i.test(navigator.userAgent);
 
-// Ask iOS to reopen this clip's page in Safari (works on some iOS versions; the hint covers the rest).
-function openInSafari(path) {
-  const url = safariLink(path).replace(/^https:\/\//, "x-safari-https://");
-  window.location.href = url;
+// Android in-app browsers (TikTok, Instagram and other web views) can only download plain links, not files made by the page.
+const WEB_VIEW = typeof navigator !== "undefined" && /; wv\)|musical_ly|Bytedance|TikTok|Instagram|FBAN|FBAV/i.test(navigator.userAgent);
+
+// Any in-app browser, iPhone or Android: Google refuses to sign people in there.
+// On iPhone the others are known by the missing "Safari" (a site added to the Home Screen has none either, but it can sign in).
+export const IN_APP = WEB_VIEW ||
+  (typeof navigator !== "undefined" && /iPhone|iPad|iPod/i.test(navigator.userAgent) && !/Safari\//.test(navigator.userAgent) && !navigator.standalone);
+
+const ANDROID = typeof navigator !== "undefined" && /Android/i.test(navigator.userAgent);
+
+// The address that asks the phone to open a link in Safari, or in the default browser on Android.
+// Works in some apps and versions; the hint covers the rest.
+function outsideUrl(link) {
+  return ANDROID
+    ? link.replace(/^https:/, "intent:") + "#Intent;scheme=https;action=android.intent.action.VIEW;category=android.intent.category.BROWSABLE;end"
+    : link.replace(/^https:\/\//, "x-safari-https://");
 }
 
-function OpenInBrowserHint({ path, onClose }) {
+function openOutside(link) {
+  window.location.href = outsideUrl(link);
+}
+
+// The same without a tap on the hint's button. An Android app that does not know such addresses shows an error page
+// instead of the site, so there it is tried in a hidden frame.
+function tryOutside(link) {
+  if (!ANDROID) return openOutside(link);
+  const frame = document.createElement("iframe");
+  frame.hidden = true;
+  frame.src = outsideUrl(link);
+  document.body.append(frame);
+  setTimeout(() => frame.remove(), 2000);
+}
+
+// link: the page to open outside; title and children: why.
+function OpenInBrowserHint({ link, title, children, onClose }) {
   const [copied, setCopied] = useState(false);
   async function copy() {
-    const url = safariLink(path);
     try {
-      await navigator.clipboard.writeText(url);
+      await navigator.clipboard.writeText(link);
       setCopied(true);
     } catch {
-      window.prompt(t("Copy the link", "Скопируй ссылку"), url);
+      window.prompt(t("Copy the link", "Скопируй ссылку"), link);
     }
   }
   return createPortal(
     <div className="inapp-hint" role="dialog" aria-modal="true" onClick={onClose}>
       <div className="inapp-hint-box" onClick={(e) => e.stopPropagation()}>
-        <b>{t("Open in Safari to download", "Открой в Safari, чтобы скачать")}</b>
-        {t(
-          <p>This app cannot save videos. Tap <span className="inapp-dots">•••</span> in the top right corner, choose <b>Open in browser</b> and tap Download again.</p>,
-          <p>Это приложение не умеет сохранять видео. Нажми <span className="inapp-dots">•••</span> в правом верхнем углу, выбери <b>Открыть в браузере</b> и снова нажми «Скачать».</p>
-        )}
-        <button type="button" className="inapp-hint-main" onClick={() => openInSafari(path)}>{t("Open in Safari", "Открыть в Safari")}</button>
-        <button type="button" className="inapp-hint-alt" onClick={copy}>{copied ? t("Link copied. Paste it in Safari", "Ссылка скопирована, вставь её в Safari") : t("Copy link", "Скопировать ссылку")}</button>
+        <b>{title}</b>
+        {children}
+        <button type="button" className="inapp-hint-main" onClick={() => openOutside(link)}>{ANDROID ? t("Open in browser", "Открыть в браузере") : t("Open in Safari", "Открыть в Safari")}</button>
+        <button type="button" className="inapp-hint-alt" onClick={copy}>{!copied ? t("Copy link", "Скопировать ссылку") : ANDROID ? t("Link copied. Paste it in your browser", "Ссылка скопирована, вставь её в браузер") : t("Link copied. Paste it in Safari", "Ссылка скопирована, вставь её в Safari")}</button>
         <button type="button" className="inapp-hint-alt" onClick={onClose}>{t("Close", "Закрыть")}</button>
       </div>
     </div>,
     document.body
   );
+}
+
+// Signing in from an in-app browser: moveToBrowser() opens the Profile tab in the real browser, where the sign-in button
+// and then the upload button are. browserHint has to be on the page: it says what to do if the app did not let go.
+// source: "sign_in" | "upload".
+export function useMoveToBrowser(source) {
+  const [link, setLink] = useState("");
+  function moveToBrowser() {
+    const target = browserLink(SITE_URL + authorHref("me"));
+    track("sign_in_inapp", { source });
+    setLink(target);
+    tryOutside(target);
+  }
+  const browserHint = link && (
+    <OpenInBrowserHint link={link} title={ANDROID ? t("Open in your browser to sign in", "Открой в браузере, чтобы войти") : t("Open in Safari to sign in", "Открой в Safari, чтобы войти")} onClose={() => setLink("")}>
+      {t(
+        <p>Google does not allow signing in inside this app. If the browser did not open, tap the button below, or the <span className="inapp-dots">•••</span> menu and <b>Open in browser</b>.</p>,
+        <p>Google не разрешает входить внутри этого приложения. Если браузер не открылся, нажми кнопку ниже или меню <span className="inapp-dots">•••</span> и <b>Открыть в браузере</b>.</p>
+      )}
+    </OpenInBrowserHint>
+  );
+  return { moveToBrowser, browserHint: browserHint || null };
 }
 
 // Eye = views, arrow into a tray = downloads: the counters are clear without knowing the language.
@@ -186,9 +233,6 @@ function shareableFile(path, title, parts) {
   const file = new File(parts, fileName(title, path).replace(/mp4$/, ext), { type });
   return navigator.canShare({ files: [file] }) ? file : null;
 }
-
-// Android in-app browsers (TikTok, Instagram and other web views) can only download plain links, not files made by the page.
-const WEB_VIEW = typeof navigator !== "undefined" && /; wv\)|musical_ly|Bytedance|TikTok|Instagram|FBAN|FBAV/i.test(navigator.userAgent);
 
 // Save a fetched clip through the browser's own downloads.
 function saveBlob(blob, name) {
@@ -318,7 +362,7 @@ export function DownloadButton({ path, title, tags = [], label = false, classNam
       e.preventDefault();
       track("clip_download_inapp", details);
       setHint(true);
-      openInSafari(path);
+      openOutside(browserLink(clipLink(path)));
       return;
     }
     if (shareableFile(path, title, [""])) {
@@ -344,7 +388,14 @@ export function DownloadButton({ path, title, tags = [], label = false, classNam
         {stage === "done" ? <CheckIcon /> : <DownloadIcon />}
         {label && <span>{text}</span>}
       </a>
-      {hint && <OpenInBrowserHint path={path} onClose={() => setHint(false)} />}
+      {hint && (
+        <OpenInBrowserHint link={browserLink(clipLink(path))} title={t("Open in Safari to download", "Открой в Safari, чтобы скачать")} onClose={() => setHint(false)}>
+          {t(
+            <p>This app cannot save videos. Tap <span className="inapp-dots">•••</span> in the top right corner, choose <b>Open in browser</b> and tap Download again.</p>,
+            <p>Это приложение не умеет сохранять видео. Нажми <span className="inapp-dots">•••</span> в правом верхнем углу, выбери <b>Открыть в браузере</b> и снова нажми «Скачать».</p>
+          )}
+        </OpenInBrowserHint>
+      )}
     </>
   );
 }

@@ -4,11 +4,12 @@ import { track } from "./analytics.js";
 import { Avatar } from "./AccountMenu.jsx";
 import { EditSheet } from "./EditSheet.jsx";
 import { BottomBar } from "./BottomBar.jsx";
-import { ClipCard, PAGE, SearchBox, TopBar, fetchByPaths, fetchClips } from "./Library.jsx";
+import { ClipCard, PAGE, SearchBox, TopBar, clipFrom, fetchByPaths, fetchClips } from "./Library.jsx";
 import { SITE_URL, StatIcon, authorHref } from "./share.jsx";
 import { SignInSheet, useGoogleSignIn } from "./SignInSheet.jsx";
 import { authorStats, clipStats, popularPaths } from "./stats.js";
 import { useAccount } from "./useAccount.js";
+import { useUpload } from "./useUpload.jsx";
 import { countText, formatNumber, t } from "./i18n.js";
 
 // /?u=me: the Profile tab. Signed in: the person's own page (sign-in returns here too).
@@ -23,7 +24,7 @@ export function MyPage() {
 }
 
 function GuestPage() {
-  const { busy, error, continueWithGoogle } = useGoogleSignIn({ returnTo: window.location.origin + "/?u=me" });
+  const { busy, error, continueWithGoogle, browserHint } = useGoogleSignIn({ returnTo: window.location.origin + "/?u=me" });
   const [query, setQuery] = useState("");
 
   return (
@@ -52,6 +53,7 @@ function GuestPage() {
         </div>
       </main>
       <BottomBar account={null} active="profile" />
+      {browserHint}
     </div>
   );
 }
@@ -65,7 +67,7 @@ const SORTS = [["new", t("New", "Новые")], ["views", t("Views", "Просм
 
 // Author page (/?u=<user id>): who it is, total views and downloads, and all their clips.
 export function Author({ id }) {
-  const { account } = useAccount();
+  const { account, ready } = useAccount();
   const [author, setAuthor] = useState(undefined); // undefined = loading, null = no such author
   const [totals, setTotals] = useState(null);
   const [clips, setClips] = useState([]);
@@ -173,6 +175,15 @@ export function Author({ id }) {
     timer.current = setTimeout(() => setCopied(false), 1600);
   }
 
+  const { startUpload, uploadSheets } = useUpload({
+    account,
+    ready,
+    onUploaded: ({ path, name, tags }) => {
+      setCount((number) => (number == null ? number : number + 1));
+      setClips((current) => [clipFrom(path, name, account.id, tags), ...current.filter((clip) => clip.path !== path)]);
+    },
+  });
+
   // Visitors see only numbers above zero; the author sees everything.
   const own = account?.id === id;
   const boxes = totals ? [["view", t("Views", "Просмотры"), totals.views], ["download", t("Downloads", "Скачивания"), totals.downloads]].filter(([, , number]) => own || number > 0) : [];
@@ -200,6 +211,12 @@ export function Author({ id }) {
                 {boxes.map(([kind, label, number]) => <div key={kind}><dt><StatIcon kind={kind} />{label}</dt><dd>{formatNumber(number)}</dd></div>)}
               </dl>
             )}
+            {own && (
+              <button className="author-upload" type="button" onClick={() => startUpload("profile")}>
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14" /></svg>
+                {t("Upload your own", "Загрузить своё")}
+              </button>
+            )}
             {!loading && clips.length === 0 && <p className="lib-none">{t("No clips yet.", "Клипов пока нет.")}</p>}
             {count > 1 && (
               <div className="author-sort" role="group" aria-label={t("Order of clips", "Порядок клипов")}>
@@ -218,6 +235,7 @@ export function Author({ id }) {
         )}
       </main>
       <BottomBar account={account} active={own ? "profile" : ""} />
+      {uploadSheets}
       {editing && (
         <EditSheet
           clip={editing}

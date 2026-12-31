@@ -1,13 +1,18 @@
 import { useEffect, useState } from "react";
 import { supabase } from "./supabase.js";
+import { IN_APP, useMoveToBrowser } from "./share.jsx";
 import { t } from "./i18n.js";
 
 // Starts Google sign-in. After it the page returns to returnTo, or to the current URL.
+// Inside TikTok, Instagram and the like it sends the person to the real browser instead; browserHint has to be on the page.
 export function useGoogleSignIn({ message = "", returnTo } = {}) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(supabase ? message : t("Sign-in is not connected yet.", "Вход ещё не подключён."));
 
+  const { moveToBrowser, browserHint } = useMoveToBrowser("sign_in");
+
   async function continueWithGoogle() {
+    if (IN_APP) return moveToBrowser();
     setBusy(true);
     setError("");
     const { error: failure } = await supabase.auth.signInWithOAuth({
@@ -20,7 +25,7 @@ export function useGoogleSignIn({ message = "", returnTo } = {}) {
     }
   }
 
-  return { busy, error, continueWithGoogle };
+  return { busy, error, continueWithGoogle, browserHint };
 }
 
 const GoogleMark = () => (
@@ -35,7 +40,7 @@ const GoogleMark = () => (
 // Google sign-in dialog: a sheet from the bottom on phones, a centred card on larger screens.
 // upload: it was opened by the Upload button, so it says why an account is needed.
 export function SignInSheet({ message = "", upload = false, returnTo, onClose }) {
-  const { busy, error, continueWithGoogle } = useGoogleSignIn({ message, returnTo });
+  const { busy, error, continueWithGoogle, browserHint } = useGoogleSignIn({ message, returnTo });
 
   useEffect(() => {
     const onKey = (event) => { if (event.key === "Escape" && !busy) onClose(); };
@@ -44,21 +49,24 @@ export function SignInSheet({ message = "", upload = false, returnTo, onClose })
   }, [busy, onClose]);
 
   return (
-    <div className="signin-shade" role="presentation" onClick={() => { if (!busy) onClose(); }}>
-      <div className="signin-card" role="dialog" aria-modal="true" aria-labelledby="signin-title" onClick={(event) => event.stopPropagation()}>
-        <img src="/logo.png" alt="nurlax" width="88" height="24" />
-        <h2 id="signin-title">{upload ? t("Sign in to upload", "Войди, чтобы загрузить") : t("Sign in", "Вход")}</h2>
-        <p>{upload
-          ? t("Everything is ready. After you sign in, the upload goes on by itself.", "Всё готово. После входа загрузка продолжится сама.")
-          : t("Upload clips and see how many views and downloads they get.", "Загружай клипы и смотри, сколько у них просмотров и скачиваний.")}</p>
-        {error && <p className="signin-error" role="alert">{error}</p>}
-        <button className="signin-google" type="button" autoFocus onClick={continueWithGoogle} disabled={busy || !supabase}>
-          <GoogleMark />
-          {busy ? t("Opening Google…", "Открываем Google…") : t("Continue with Google", "Войти через Google")}
-        </button>
-        <button className="signin-later" type="button" onClick={onClose} disabled={busy}>{t("Not now", "Не сейчас")}</button>
-        <small>{t("No account yet? It is created when you first sign in.", "Нет аккаунта? Он создастся при первом входе.")}</small>
+    <>
+      <div className="signin-shade" role="presentation" onClick={() => { if (!busy) onClose(); }}>
+        <div className="signin-card" role="dialog" aria-modal="true" aria-labelledby="signin-title" onClick={(event) => event.stopPropagation()}>
+          <img src="/logo.png" alt="nurlax" width="88" height="24" />
+          <h2 id="signin-title">{upload ? t("Sign in to upload", "Войди, чтобы загрузить") : t("Sign in", "Вход")}</h2>
+          <p>{upload
+            ? t("Everything is ready. After you sign in, the upload goes on by itself.", "Всё готово. После входа загрузка продолжится сама.")
+            : t("Upload clips and see how many views and downloads they get.", "Загружай клипы и смотри, сколько у них просмотров и скачиваний.")}</p>
+          {error && <p className="signin-error" role="alert">{error}</p>}
+          <button className="signin-google" type="button" autoFocus onClick={continueWithGoogle} disabled={busy || !supabase}>
+            <GoogleMark />
+            {busy ? t("Opening Google…", "Открываем Google…") : t("Continue with Google", "Войти через Google")}
+          </button>
+          <button className="signin-later" type="button" onClick={onClose} disabled={busy}>{t("Not now", "Не сейчас")}</button>
+          <small>{t("No account yet? It is created when you first sign in.", "Нет аккаунта? Он создастся при первом входе.")}</small>
+        </div>
       </div>
-    </div>
+      {browserHint}
+    </>
   );
 }
