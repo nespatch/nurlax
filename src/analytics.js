@@ -61,6 +61,9 @@ export function initAnalytics() {
     session_recording: { maskAllInputs: true, maskTextSelector: ".ph-mask" },
   });
   enabled = true;
+  // After 30 idle minutes PostHog starts a new session only at the next event, and until then get_session_id() returns the old id.
+  // Start it now: otherwise trackVisit() takes a visitor who came back for the same visit.
+  try { posthog.sessionManager?.checkAndGetSessionAndWindowId(); } catch { /* ignore */ }
 }
 
 export function track(event, properties) {
