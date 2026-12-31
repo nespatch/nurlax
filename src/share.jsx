@@ -159,24 +159,60 @@ function tryOutside(link) {
   setTimeout(() => frame.remove(), 2000);
 }
 
+// The old way to copy, for in-app browsers that refuse navigator.clipboard.
+function copyOldWay(text) {
+  const field = document.createElement("textarea");
+  field.value = text;
+  field.readOnly = true;
+  field.style.cssText = "position:fixed;top:0;opacity:0;font-size:16px";
+  document.body.append(field);
+  field.select();
+  field.setSelectionRange(0, text.length);
+  let done = false;
+  try { done = document.execCommand("copy"); } catch { /* not allowed */ }
+  field.remove();
+  return done;
+}
+
 // link: the page to open outside; title and children: why.
+// TikTok may silently ignore the request to open Safari. The page is not told, but it stays visible:
+// then the hint shows the ways that always work, the app's own menu and copying the link.
 function OpenInBrowserHint({ link, title, children, onClose }) {
   const [copied, setCopied] = useState(false);
+  const [stuck, setStuck] = useState(false);
+  const timer = useRef(0);
+  useEffect(() => {
+    const onHide = () => { if (document.hidden) clearTimeout(timer.current); };
+    document.addEventListener("visibilitychange", onHide);
+    return () => {
+      clearTimeout(timer.current);
+      document.removeEventListener("visibilitychange", onHide);
+    };
+  }, []);
+  function onOpen() {
+    clearTimeout(timer.current);
+    timer.current = setTimeout(() => setStuck(true), 1500);
+  }
   async function copy() {
     try {
       await navigator.clipboard.writeText(link);
       setCopied(true);
     } catch {
-      window.prompt(t("Copy the link", "Скопируй ссылку"), link);
+      if (copyOldWay(link)) setCopied(true);
+      else window.prompt(t("Copy the link", "Скопируй ссылку"), link);
     }
   }
   return createPortal(
     <div className="inapp-hint" role="dialog" aria-modal="true" onClick={onClose}>
       <div className="inapp-hint-box" onClick={(e) => e.stopPropagation()}>
         <b>{title}</b>
-        {children}
-        <button type="button" className="inapp-hint-main" onClick={() => openOutside(link)}>{ANDROID ? t("Open in browser", "Открыть в браузере") : t("Open in Safari", "Открыть в Safari")}</button>
-        <button type="button" className="inapp-hint-alt" onClick={copy}>{!copied ? t("Copy link", "Скопировать ссылку") : ANDROID ? t("Link copied. Paste it in your browser", "Ссылка скопирована, вставь её в браузер") : t("Link copied. Paste it in Safari", "Ссылка скопирована, вставь её в Safari")}</button>
+        {!stuck ? children : t(
+          <p role="status">This app did not open the browser. Tap <span className="inapp-dots">•••</span> in the top right corner and choose <b>Open in browser</b>, or copy the link and paste it in {ANDROID ? "your browser" : "Safari"}.</p>,
+          <p role="status">Приложение не открыло браузер. Нажми <span className="inapp-dots">•••</span> в правом верхнем углу и выбери <b>Открыть в браузере</b> или скопируй ссылку и вставь её в {ANDROID ? "браузер" : "Safari"}.</p>
+        )}
+        {/* A real link: some apps let a tapped link out but not a page that changes its own address */}
+        {!stuck && <a className="inapp-hint-main" href={outsideUrl(link)} onClick={onOpen}>{ANDROID ? t("Open in browser", "Открыть в браузере") : t("Open in Safari", "Открыть в Safari")}</a>}
+        <button type="button" className={stuck ? "inapp-hint-main" : "inapp-hint-alt"} onClick={copy}>{!copied ? t("Copy link", "Скопировать ссылку") : ANDROID ? t("Link copied. Paste it in your browser", "Ссылка скопирована, вставь её в браузер") : t("Link copied. Paste it in Safari", "Ссылка скопирована, вставь её в Safari")}</button>
         <button type="button" className="inapp-hint-alt" onClick={onClose}>{t("Close", "Закрыть")}</button>
       </div>
     </div>,

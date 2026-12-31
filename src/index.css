@@ -1848,7 +1848,7 @@ a.clip-author:hover { text-decoration: underline; }
 .inapp-hint-box p { margin: 0 0 16px; color: rgba(237, 237, 237, 0.7); }
 .inapp-hint-box p b { color: #ededed; }
 .inapp-dots { letter-spacing: 1px; color: #ededed; font-weight: 700; }
-.inapp-hint-box button { display: block; width: 100%; height: 44px; margin-top: 8px; border-radius: 8px; font: inherit; font-weight: 600; cursor: pointer; }
+.inapp-hint-box button, .inapp-hint-box a { display: flex; align-items: center; justify-content: center; box-sizing: border-box; width: 100%; height: 44px; text-decoration: none; margin-top: 8px; border-radius: 8px; font: inherit; font-weight: 600; cursor: pointer; }
 .inapp-hint-main { border: 0; background: #ff1b5f; color: #fff; }
 .inapp-hint-alt { border: 1px solid #2c2c2f; background: transparent; color: #ededed; }
 
