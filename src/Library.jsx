@@ -11,6 +11,7 @@ import { /* extractAudio, */ ingestClip, searchApiEnabled /* , searchClips */ } 
 import { BatchSheet, MAX_FILES, ResumeSheet } from "./BatchSheet.jsx";
 import { dropPending, savePending, takePending } from "./pendingUpload.js";
 import { countClip } from "./stats.js";
+import { markSeen, seenBefore, unseenFirst } from "./seen.js";
 import { spellings, tagsOf, wordsOf } from "./searchWords.js";
 import { useAccount } from "./useAccount.js";
 import { SignInSheet } from "./SignInSheet.jsx";
@@ -102,6 +103,14 @@ export async function fetchClips(words, from, size = PAGE, author = "", counted 
     .order("path", { ascending: true }) // tie-break: bulk uploads share timestamps, pages must not overlap
     .range(from, from + size - 1);
   if (author) request = request.eq("user_id", author);
+  const { data, count, error } = await matching(request, words);
+  if (error) throw error;
+  const clips = (data || []).map((item) => clipFrom(item.path, item.title, item.user_id, item.tags));
+  return { clips, count: count ?? null, more: (data || []).length === size };
+}
+
+// Adds the words of a search to a request.
+function matching(request, words) {
   // Every word must match: "#word" → a hashtag starting with it; "word" → such a hashtag or a title containing it.
   // tags_text = " tag1 tag2" (supabase/tags_search.sql), so "% word%" is the start of any hashtag.
   for (const word of words) {
@@ -112,10 +121,39 @@ export async function fetchClips(words, from, size = PAGE, author = "", counted 
       ...(word.startsWith("#") ? [] : ["title.ilike.*" + name + "*"]),
     ]).join(","));
   }
-  const { data, count, error } = await request;
-  if (error) throw error;
-  const clips = (data || []).map((item) => clipFrom(item.path, item.title, item.user_id, item.tags));
-  return { clips, count: count ?? null, more: (data || []).length === size };
+  return request;
+}
+
+// Paths of all clips a search finds, newest first. The database returns at most 1000 rows at a time.
+const ROWS = 1000;
+async function fetchPaths(words) {
+  const part = async (from) => {
+    const { data, count, error } = await matching(supabase
+      .from("videos")
+      .select("path", from ? undefined : { count: "exact" })
+      .order("created_at", { ascending: false })
+      .order("path", { ascending: true })
+      .range(from, from + ROWS - 1), words);
+    if (error) throw error;
+    return { paths: data.map((item) => item.path), count };
+  };
+  const first = await part(0);
+  const rest = [];
+  for (let from = ROWS; from < first.count; from += ROWS) rest.push(part(from));
+  return [...new Set([first, ...await Promise.all(rest)].flatMap((item) => item.paths))];
+}
+
+// The first page of a search. Someone who has been here before gets the clips they have not seen first.
+// order: all paths of that list, for its next pages; null = the plain list, newest first.
+async function fetchSearch(words) {
+  const seen = seenBefore();
+  if (!seen.size) return { ...await fetchClips(words, 0), order: null };
+  const order = unseenFirst(await fetchPaths(words), seen);
+  return { ...await fetchOrdered(order, 0), order };
+}
+
+async function fetchOrdered(order, from) {
+  return { clips: await fetchByPaths(order.slice(from, from + PAGE)), count: order.length, more: from + PAGE < order.length };
 }
 
 // The clips with these paths, in the order of the paths; deleted ones are left out.
@@ -275,7 +313,7 @@ export function Library() {
   const [failed, setFailed] = useState(""); // "network" | "server": the clips could not be loaded
   const [moreFailed, setMoreFailed] = useState(false); // the next page could not be loaded
   const [attempt, setAttempt] = useState(0); // "Try again" was pressed
-  const listRef = useRef({ words: [], id: 0, busy: false }); // the list being shown, for loading its next pages
+  const listRef = useRef({ words: [], id: 0, busy: false, order: null, from: 0 }); // the list being shown, for loading its next pages
   const loggedSearch = useRef(""); // the last search sent to the statistics
   const endRef = useRef(null);
   const [draft, setDraft] = useState(null); // { items: [{ file, url, duration }], batch, hashtags }
@@ -310,7 +348,7 @@ export function Library() {
       // Semantic search (embeddings in the Worker) is switched off for now: hashtags and keywords only.
       // if (term && searchApiEnabled) data = await searchClips(term, aborter.signal);
       const id = listRef.current.id + 1;
-      listRef.current = { words, id, busy: false };
+      listRef.current = { words, id, busy: false, order: null, from: 0 };
       const timing = () => ({ ms: Math.round(performance.now()), context: words.length ? "search" : "feed" });
       let reported = false;
       const fail = (kind, message) => {
@@ -329,7 +367,7 @@ export function Library() {
       slowTimer = setTimeout(() => fail("network", "No answer yet"), navigator.onLine === false ? 1500 : SLOW);
       let page;
       try {
-        page = words.length ? await fetchClips(words, 0) : await fetchFeed(0);
+        page = words.length ? await fetchSearch(words) : await fetchFeed(0);
       } catch (err) {
         console.warn("Loading clips failed:", err);
         clearTimeout(slowTimer);
@@ -342,6 +380,8 @@ export function Library() {
         feedLogged = true;
         track("feed_loaded", { clips: page.clips.length, ...timing() });
       }
+      listRef.current.order = page.order || null;
+      listRef.current.from = PAGE;
       setClips(page.clips);
       setTotal(page.count);
       setMore(page.more);
@@ -409,8 +449,11 @@ export function Library() {
     list.busy = true;
     setLoadingMore(true);
     try {
-      const page = list.words.length ? await fetchClips(list.words, clips.length) : await fetchFeed(clips.length);
+      let page;
+      if (list.order) page = await fetchOrdered(list.order, list.from);
+      else page = list.words.length ? await fetchClips(list.words, clips.length) : await fetchFeed(clips.length);
       if (listRef.current.id !== list.id) return; // the search changed meanwhile
+      list.from += PAGE;
       track("feed_scrolled", { page: Math.round(clips.length / PAGE) + 1, search: list.words.length > 0 });
       setClips((current) => {
         const seen = new Set(current.map((clip) => clip.path));
@@ -749,6 +792,19 @@ const playback = (() => {
   let held = false; // the search screen covers the clips
   const seenClips = new Set(); // clips that were at least half on screen, for clips_seen
   const marks = [3, 10, 20];
+  const looking = new Map(); // video -> timer: at least half on screen, but not for a second yet
+
+  // A clip counts as seen (seen.js) after a second on screen; the ones scrolled past do not.
+  function look(video, on) {
+    if (!on) {
+      clearTimeout(looking.get(video));
+      looking.delete(video);
+    } else if (!looking.has(video) && video.dataset.clip) {
+      looking.set(video, setTimeout(() => {
+        if (!held && document.visibilityState === "visible") markSeen(video.dataset.clip);
+      }, 1000));
+    }
+  }
 
   function countSeen(clip) {
     if (!clip || !marks.length) return;
@@ -761,7 +817,9 @@ const playback = (() => {
     visible = new IntersectionObserver((entries) => {
       entries.forEach((entry) => {
         if (seen.has(entry.target)) seen.set(entry.target, entry.isIntersecting ? entry.intersectionRatio : 0);
-        if (entry.isIntersecting && entry.intersectionRatio >= 0.5) countSeen(entry.target.dataset.clip);
+        const half = entry.isIntersecting && entry.intersectionRatio >= 0.5;
+        if (half) countSeen(entry.target.dataset.clip);
+        if (seen.has(entry.target)) look(entry.target, half);
       });
       pick();
     }, { threshold: [0, 0.25, 0.5, 0.75, 1] });
@@ -806,6 +864,7 @@ const playback = (() => {
       return () => {
         visible.unobserve(video);
         near.unobserve(video);
+        look(video, false);
         seen.delete(video);
         nearCallbacks.delete(video);
         if (active === video) active = null;
