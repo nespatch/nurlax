@@ -32,6 +32,9 @@
 // Where the visit came from, on every event of that session: came_from: "share" (a Share link), "tiktok_ad" (an ad),
 //   "inapp" | "inapp_ad" (sent to Safari from TikTok/Instagram to download; "_ad" = that person had come from an ad).
 //   Safari does not know the visitor of the in-app browser, so this is a new person in PostHog.
+// Whether the visitor has been here before, on every event: returning: true | false, visit_number: 1, 2, 3…,
+//   days_since_last_visit: 0 (earlier the same day), 1, 2… (calendar days; null = the first visit, or the date is not known).
+//   Known per browser (localStorage). People seen before visits were counted start from visit_number 2.
 // Session recordings: only visits from ads. What is typed (and search words shown on the page) is masked, the account is hidden.
 //   They also have to be turned on in PostHog: Settings → Session replay.
 // "clip" is the clip's storage path (public anyway). No e-mails or nicknames are sent.
@@ -85,12 +88,26 @@ export function recordAdVisit() {
   try { posthog.startSessionRecording(); } catch { /* ignore */ }
 }
 
-// The current visit: { id: PostHog's session, seconds: how long the site was visible }. Shared by all page loads of the visit.
+// The current visit: { id: PostHog's session, seconds: how long the site was visible, number: which visit it is in this browser,
+// at: when it began, days: since the visit before (null = not known) }. Shared by all page loads of the visit.
 const VISIT_KEY = "nurlax-visit";
 let visit = null;
 
 function saveVisit() {
   try { localStorage.setItem(VISIT_KEY, JSON.stringify(visit)); } catch { /* storage is blocked */ }
+}
+
+// Calendar days between two moments, in the visitor's time zone.
+function daysBetween(from, to) {
+  const days = Math.round((new Date(to).setHours(0, 0, 0, 0) - new Date(from).setHours(0, 0, 0, 0)) / 86400000);
+  return Math.max(0, days);
+}
+
+// Marks every event with whether the visitor is new or has come back.
+function markVisit() {
+  try {
+    posthog.register({ returning: visit.number > 1, visit_number: visit.number, days_since_last_visit: visit.days });
+  } catch { /* ignore */ }
 }
 
 export function trackVisit(page) {
@@ -100,11 +117,15 @@ export function trackVisit(page) {
   let id = "";
   try { id = posthog.get_session_id(); } catch { /* ignore */ }
   if (id && saved?.id === id) {
-    visit = { id, seconds: Number(saved.seconds) || 0 };
+    visit = { id, seconds: Number(saved.seconds) || 0, number: saved.number || 1, at: saved.at || Date.now(), days: saved.days ?? null };
+    saveVisit();
+    markVisit();
     return;
   }
-  visit = { id, seconds: 0 };
+  const now = Date.now();
+  visit = { id, seconds: 0, number: saved ? (saved.number || 1) + 1 : 1, at: now, days: saved?.at ? daysBetween(saved.at, now) : null };
   saveVisit();
+  markVisit();
   track("site_visited", { page });
 }
 
@@ -139,5 +160,12 @@ export function identify(userId) {
 
 export function resetIdentity() {
   if (!enabled) return;
-  try { posthog.reset(); } catch { /* ignore */ }
+  try {
+    posthog.reset();
+    if (!visit) return;
+    // reset() starts a new session and forgets the marks, but signing out is not a new visit.
+    visit.id = posthog.get_session_id();
+    saveVisit();
+    markVisit();
+  } catch { /* ignore */ }
 }
