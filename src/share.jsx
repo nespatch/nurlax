@@ -283,24 +283,47 @@ function saveBlob(blob, name) {
   setTimeout(() => URL.revokeObjectURL(link.href), 60_000);
 }
 
-// A screenshot of the site is saved once per browser, together with the first clip, so people remember where it came from.
-// It never gets in the way of the clip: if it does not load, the clip is saved alone and the next one brings it.
-const SHOT_KEY = "site-shot-saved";
-let shotSaved = false; // also covers blocked storage
-try { shotSaved = Boolean(localStorage.getItem(SHOT_KEY)); } catch { /* storage is blocked */ }
+// A screenshot of the site is saved once per browser, together with the third downloaded clip, so people remember where the clips came from.
+// iPhone: both are in the share sheet. Elsewhere it is a second download, and Chrome may ask whether to allow several files.
+// It never gets in the way of the clip: if it does not load, the next clip brings it.
+const SHOT_FROM = 3; // which clip brings it
+const SHOT_KEY = "site-shot"; // number of downloaded clips, then "done"
+const SHOT_NAME = "nurlax.xyz.jpg";
+const siteShot = t(siteShotEn, siteShotRu);
+let shotState = "0"; // the copy in memory also covers blocked storage
 
-function markShotSaved() {
-  shotSaved = true;
-  try { localStorage.setItem(SHOT_KEY, "1"); } catch { /* storage is blocked */ }
+function readShotState() {
+  try { shotState = localStorage.getItem(SHOT_KEY) || shotState; } catch { /* storage is blocked */ }
+  return shotState;
 }
 
-// The screenshot as a file, or null: already saved or did not load.
+function writeShotState(value) {
+  shotState = String(value);
+  try { localStorage.setItem(SHOT_KEY, shotState); } catch { /* storage is blocked */ }
+}
+
+function countForShot() {
+  const now = readShotState();
+  if (now !== "done") writeShotState((Number(now) || 0) + 1);
+}
+
+// Is the clip being downloaded now the one that brings the screenshot (or a later one, if that did not work out)?
+function shotDue() {
+  const now = readShotState();
+  return now !== "done" && (Number(now) || 0) + 1 >= SHOT_FROM;
+}
+
+function markShotDone() {
+  writeShotState("done");
+}
+
+// The screenshot as a file, or null: not now or did not load.
 async function loadShot() {
-  if (shotSaved) return null;
+  if (!shotDue()) return null;
   try {
-    const res = await fetch(t(siteShotEn, siteShotRu));
+    const res = await fetch(siteShot);
     if (!res.ok) return null;
-    return new File([await res.blob()], "nurlax.xyz.jpg", { type: "image/jpeg" });
+    return new File([await res.blob()], SHOT_NAME, { type: "image/jpeg" });
   } catch {
     return null;
   }
@@ -340,6 +363,7 @@ export function DownloadButton({ path, title, tags = [], label = false, classNam
   function downloaded(how, extra) {
     track("clip_downloaded", { ...details, how, ...extra });
     countClip(path, "download");
+    countForShot();
   }
 
   // Counts a download through the plain link. false: there is nothing to download.
@@ -388,10 +412,10 @@ export function DownloadButton({ path, title, tags = [], label = false, classNam
       }
       const { file } = loaded.current;
       // Another clip may have brought the screenshot while this one waited for a tap.
-      if (!shotSaved && loaded.current.shot && navigator.canShare({ files: [file, loaded.current.shot] })) shot = loaded.current.shot;
+      if (shotDue() && loaded.current.shot && navigator.canShare({ files: [file, loaded.current.shot] })) shot = loaded.current.shot;
       await navigator.share({ files: shot ? [file, shot] : [file] });
       loaded.current = null;
-      if (shot) markShotSaved();
+      if (shot) markShotDone();
       downloaded("share", shot ? { site_shot: true } : {});
       showDone(); // iOS says nothing after "Save Video", so the button does
     } catch (err) {
@@ -399,7 +423,7 @@ export function DownloadButton({ path, title, tags = [], label = false, classNam
       else if (loaded.current && err.name === "NotAllowedError") setStage("ready"); // too long since the tap
       else {
         // Could not load or share it: the usual download into Files.
-        if (shot) markShotSaved(); // perhaps because of the screenshot: do not try it with the next clip
+        if (shot) markShotDone(); // perhaps because of the screenshot: do not try it with the next clip
         loaded.current = null;
         setStage("idle");
         if (await countLink("share_failed")) window.location.href = href;
@@ -420,9 +444,9 @@ export function DownloadButton({ path, title, tags = [], label = false, classNam
       saveBlob(await res.blob(), fileName(title, path));
       saved = true;
       const loadedShot = await soon(shotLoading);
-      const shot = shotSaved ? null : loadedShot; // another clip may have brought it meanwhile
+      const shot = shotDue() ? loadedShot : null; // another clip may have brought it meanwhile
       if (shot) {
-        markShotSaved();
+        markShotDone();
         saveBlob(shot, shot.name);
       }
       downloaded("file", shot ? { site_shot: true } : {});
