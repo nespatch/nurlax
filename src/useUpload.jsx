@@ -159,7 +159,7 @@ export function useUpload({ account, ready, resume = false, onUploaded }) {
         }
       }
     } else {
-      const { error: rowError } = await supabase.from("videos").insert({ user_id: account.id, title: name, path });
+      const { error: rowError } = await supabase.from("videos").insert({ user_id: account.id, title: name, path, tags: tagList });
       if (rowError) throw new Error(rowError.message);
     }
     track("clip_uploaded", { clip: path, seconds: Math.round(seconds * 10) / 10, tags: tagList.length });

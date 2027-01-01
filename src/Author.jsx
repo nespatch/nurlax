@@ -244,6 +244,12 @@ export function Author({ id }) {
             setClips((current) => current.map((clip) => (clip.path === editing.path ? { ...clip, ...saved } : clip)));
             setEditing(null);
           }}
+          onDeleted={() => {
+            setClips((current) => current.filter((clip) => clip.path !== editing.path));
+            setCount((number) => (number == null ? number : Math.max(0, number - 1)));
+            place.current.from = Math.max(0, place.current.from - 1); // the list got shorter: the next page must not skip a clip
+            setEditing(null);
+          }}
         />
       )}
       {signIn !== null && <SignInSheet message={signIn} onClose={() => setSignIn(null)} />}
