@@ -5,6 +5,8 @@ import { isAdVisit, track } from "./analytics.js";
 import { countClip } from "./stats.js";
 import { dateNow } from "./mp4date.js";
 import { t } from "./i18n.js";
+import siteShotEn from "./site-en.jpg";
+import siteShotRu from "./site-ru.jpg";
 
 // Public address of the site: shared links always point here, even when shared from localhost or a preview build.
 export const SITE_URL = "https://www.nurlax.xyz";
@@ -281,6 +283,34 @@ function saveBlob(blob, name) {
   setTimeout(() => URL.revokeObjectURL(link.href), 60_000);
 }
 
+// A screenshot of the site is saved once per browser, together with the first clip, so people remember where it came from.
+// It never gets in the way of the clip: if it does not load, the clip is saved alone and the next one brings it.
+const SHOT_KEY = "site-shot-saved";
+let shotSaved = false; // also covers blocked storage
+try { shotSaved = Boolean(localStorage.getItem(SHOT_KEY)); } catch { /* storage is blocked */ }
+
+function markShotSaved() {
+  shotSaved = true;
+  try { localStorage.setItem(SHOT_KEY, "1"); } catch { /* storage is blocked */ }
+}
+
+// The screenshot as a file, or null: already saved or did not load.
+async function loadShot() {
+  if (shotSaved) return null;
+  try {
+    const res = await fetch(t(siteShotEn, siteShotRu));
+    if (!res.ok) return null;
+    return new File([await res.blob()], "nurlax.xyz.jpg", { type: "image/jpeg" });
+  } catch {
+    return null;
+  }
+}
+
+// The clip is ready: give the screenshot a moment more, but do not hold the clip back for it.
+function soon(shot) {
+  return Promise.race([shot, new Promise((resolve) => setTimeout(resolve, 500, null))]);
+}
+
 // Before a plain link is counted: is the file there? "ok" | "unknown" (the page could not ask, the link may still work) | an error.
 async function checkLink(path) {
   try {
@@ -299,7 +329,7 @@ async function checkLink(path) {
 export function DownloadButton({ path, title, tags = [], label = false, className = "", context = {} }) {
   const [hint, setHint] = useState(false);
   const [stage, setStage] = useState("idle"); // "idle" | "loading" | "ready" | "done"
-  const loaded = useRef(null); // { path, file }: kept until saved, so a second tap opens the sheet at once
+  const loaded = useRef(null); // { path, file, shot }: kept until saved, so a second tap opens the sheet at once
   const busy = useRef(false);
   const timer = useRef(0);
   useEffect(() => () => clearTimeout(timer.current), []);
@@ -345,24 +375,31 @@ export function DownloadButton({ path, title, tags = [], label = false, classNam
   async function saveToPhotos() {
     if (busy.current) return;
     busy.current = true;
+    let shot = null;
     try {
       if (loaded.current?.path !== path) {
         setStage("loading");
+        const shotLoading = loadShot();
         const res = await fetch(mediaUrl(path));
         if (!res.ok) throw new Error("Storage error " + res.status);
         const file = shareableFile(path, title, [await dateNow(await res.blob())]);
         if (!file) throw new Error("Cannot share this file");
-        loaded.current = { path, file };
+        loaded.current = { path, file, shot: await soon(shotLoading) };
       }
-      await navigator.share({ files: [loaded.current.file] });
+      const { file } = loaded.current;
+      // Another clip may have brought the screenshot while this one waited for a tap.
+      if (!shotSaved && loaded.current.shot && navigator.canShare({ files: [file, loaded.current.shot] })) shot = loaded.current.shot;
+      await navigator.share({ files: shot ? [file, shot] : [file] });
       loaded.current = null;
-      downloaded("share");
+      if (shot) markShotSaved();
+      downloaded("share", shot ? { site_shot: true } : {});
       showDone(); // iOS says nothing after "Save Video", so the button does
     } catch (err) {
       if (loaded.current && err.name === "AbortError") setStage("idle"); // closed the sheet
       else if (loaded.current && err.name === "NotAllowedError") setStage("ready"); // too long since the tap
       else {
         // Could not load or share it: the usual download into Files.
+        if (shot) markShotSaved(); // perhaps because of the screenshot: do not try it with the next clip
         loaded.current = null;
         setStage("idle");
         if (await countLink("share_failed")) window.location.href = href;
@@ -375,15 +412,25 @@ export function DownloadButton({ path, title, tags = [], label = false, classNam
   async function saveFile() {
     busy.current = true;
     setStage("loading");
+    let saved = false;
     try {
+      const shotLoading = loadShot();
       const res = await fetch(mediaUrl(path));
       if (!res.ok) throw new Error("Storage error " + res.status);
       saveBlob(await res.blob(), fileName(title, path));
-      downloaded("file");
+      saved = true;
+      const loadedShot = await soon(shotLoading);
+      const shot = shotSaved ? null : loadedShot; // another clip may have brought it meanwhile
+      if (shot) {
+        markShotSaved();
+        saveBlob(shot, shot.name);
+      }
+      downloaded("file", shot ? { site_shot: true } : {});
     } catch {
       if (await countLink("fetch_failed")) window.location.href = href;
     } finally {
-      setStage("idle");
+      if (saved) showDone();
+      else setStage("idle");
       busy.current = false;
     }
   }

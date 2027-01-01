@@ -15,7 +15,7 @@
 //                     { query, results, extra }   what was typed, how many clips it found, what the row shows ("bmw m5" | "feed" = the main feed or a mix)
 //   clip_viewed       { clip, source: "library_sound", context: "feed" | "search" | "hashtag" | "extra" | "author" }   sound turned on
 //   download_tapped   { same as clip_downloaded, in_app }   every tap on Download, finished or not
-//   clip_downloaded   { clip, title, tags: [...], url, source: "feed" | "search" | "hashtag" | "extra" | "author" | "watch", how }   extra = the row under a search that found little
+//   clip_downloaded   { clip, title, tags: [...], url, source: "feed" | "search" | "hashtag" | "extra" | "author" | "watch", how, site_shot }   extra = the row under a search that found little; site_shot: true = the screenshot of the site was saved with it
 //                     how: "share" (iPhone: an action was chosen in the share sheet) | "file" (fetched by the page and handed to the browser) |
 //                     "link" (the browser got the plain link: the file was there, but the page cannot see whether it was saved);
 //                     link also has reason: "webview" | "fetch_failed" | "share_failed" | "no_share", check: "ok" | "unknown"
